@@ -692,7 +692,7 @@ async function sendPrescriptionEmail(
           <p>Best regards,<br><strong>${PRESCRIBER.name}</strong><br>Radiance Hair Clinic</p>
           <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
           <p style="font-size: 12px; color: #666;">
-            This is an automated message. For questions, contact us at ${PRESCRIBER.phone}.
+            This is an automated message. For questions, contact us at email or whatsapp.
           </p>
         </div>
       `,
