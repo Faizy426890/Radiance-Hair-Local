@@ -630,31 +630,77 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
   y += PROG_H + 3.5;
 
   // ── FOOTER ────────────────────────────────────────────────────────────────
-  setDraw(doc, C.warmGray);
-  doc.setLineWidth(0.4);
-  doc.line(ML, y, MR, y);
-  y += 2.5;
+// ── FOOTER ────────────────────────────────────────────────────────────────
+setDraw(doc, C.warmGray);
+doc.setLineWidth(0.4);
+doc.line(ML, y, MR, y);
+y += 2.5;
 
-  // Signature line
-  setDraw(doc, C.sage);
-  doc.setLineWidth(0.4);
-  doc.line(ML, y + 5, ML + 40, y + 5);
-  doc.setFontSize(6);
-  doc.setFont("helvetica", "normal");
-  setTxt(doc, C.softGray);
-  doc.text("Prescriber's Signature", ML, y + 8.5);
+// Signature section
+const signatureUrl = "https://res.cloudinary.com/daxjhteb5/image/upload/v1777387762/WhatsApp_Image_2026-04-28_at_19.46.29-removebg-preview_lv9p29.png";
 
-  // Centred footer
-  const footer = "Valid 12 months from issue  •  For professional use only  •  Not a substitute for in-person clinical evaluation";
-  doc.setFontSize(5.5);
-  setTxt(doc, C.softGray);
-  doc.text(footer, PW / 2, y + 8.5, { align: "center" });
+// Add signature image with better error handling
+const addSignature = () => {
+  try {
+    // Signature dimensions
+    const sigWidth = 40;
+    const sigHeight = 10;
+    
+    // Add the signature image
+    doc.addImage(
+      signatureUrl, 
+      'PNG', 
+      ML,           // x position
+      y,            // y position
+      sigWidth,     // width
+      sigHeight,    // height
+      undefined,    // alias
+      'FAST'        // compression
+    );
+    
+    // Signature line under the image
+    setDraw(doc, C.sage);
+    doc.setLineWidth(0.4);
+    doc.line(ML, y + sigHeight + 0.5, ML + sigWidth, y + sigHeight + 0.5);
+    
+    // Label below signature line
+    doc.setFontSize(6);
+    doc.setFont("helvetica", "normal");
+    setTxt(doc, C.softGray);
+    doc.text("Prescriber's Signature", ML, y + sigHeight + 3.5);
+    
+    return sigHeight + 4;
+  } catch (error) {
+    console.error("Failed to load signature image:", error);
+    
+    // Fallback: just show a line without image
+    setDraw(doc, C.sage);
+    doc.setLineWidth(0.4);
+    doc.line(ML, y + 5, ML + 40, y + 5);
+    
+    doc.setFontSize(6);
+    doc.setFont("helvetica", "normal");
+    setTxt(doc, C.softGray);
+    doc.text("Prescriber's Signature", ML, y + 8.5);
+    
+    return 9;
+  }
+};
 
-  // Clinic name right
-  doc.setFontSize(6.5);
-  doc.setFont("helvetica", "bold");
-  setTxt(doc, C.forest);
-  doc.text("Radiance Hair Clinic", MR, y + 8.5, { align: "right" });
+const sigHeight = addSignature();
+y += sigHeight;
+
+// Footer text centered
+const footer = "Valid 12 months from issue  •  For professional use only  •  Not a substitute for in-person clinical evaluation";
+doc.setFontSize(5.5);
+setTxt(doc, C.softGray);
+doc.text(footer, PW / 2, y + 1.5, { align: "center" });
+
+// Clinic name right-aligned
+doc.setFontSize(6.5);
+doc.setFont("helvetica", "bold");
+setTxt(doc, C.forest);
+doc.text("Radiance 360", MR, y + 1.5, { align: "right" });
 
   return Buffer.from(doc.output("arraybuffer"));
 }
@@ -747,15 +793,15 @@ export async function POST(req: NextRequest) {
       checkoutUrl = checkoutData.checkout_url;
     } catch (err) {
       return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
-    }
+    } 
 
     const pdfBuffer = await generatePrescriptionPDF(result, answers);
 
-    // Step 3: Send to Django
     const whatsApp = await sendToDjango(normalizedEmail, phone, pdfBuffer, pdfFilename, checkoutUrl);
 
     // // Step 4: Send email
-    const pdfPath    = whatsApp.data.pdf;
+    const pdfPath    = whatsApp.data.pdf; 
+    console.log(pdfBuffer)
     const originalName = pdfPath.split("/").pop();
     const newName    = `Prescription-${pdfBuffer}`;
 
