@@ -763,8 +763,16 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { email, result, answers, phone, checkoutItems } = body;
 
+    // ✅ FIX: checkoutItems is an array
+    console.log("Variant IDs:", checkoutItems?.map((i: any) => i.variant_id));
+
     if (!email || !result) {
       return NextResponse.json({ error: "Email and result are required" }, { status: 400 });
+    }
+
+    // Validate checkoutItems
+    if (!checkoutItems || !Array.isArray(checkoutItems) || checkoutItems.length === 0) {
+      return NextResponse.json({ error: "No checkout items provided" }, { status: 400 });
     }
 
     const normalizedEmail = email.toLowerCase().trim();
@@ -792,23 +800,24 @@ export async function POST(req: NextRequest) {
       }
       checkoutUrl = checkoutData.checkout_url;
     } catch (err) {
+      console.error("Checkout generation error:", err);
       return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
-    } 
+    }
 
     const pdfBuffer = await generatePrescriptionPDF(result, answers);
 
     const whatsApp = await sendToDjango(normalizedEmail, phone, pdfBuffer, pdfFilename, checkoutUrl);
 
-    // // Step 4: Send email
-    const pdfPath    = whatsApp.data.pdf; 
-    console.log(pdfBuffer)
-    const originalName = pdfPath.split("/").pop();
-    const newName    = `Prescription-${pdfBuffer}`;
+    // Step 4: Send email – keep original PDF name
+    const pdfPath = whatsApp.data.pdf;
+    console.log("PDF Path:", pdfPath);
+    // Extract original name from the returned path, or fallback to pdfFilename
+    const originalName = pdfPath.split("/").pop() || pdfFilename;
 
-    const emailSent = await sendPrescriptionEmail(normalizedEmail, result.patientName, pdfBuffer, newName);
+    const emailSent = await sendPrescriptionEmail(normalizedEmail, result.patientName, pdfBuffer, originalName);
     if (!emailSent) {
       return NextResponse.json({ error: "Failed to send email" }, { status: 500 });
-    } 
+    }
 
     // Step 5: Update database
     const col = await getContactsCol();
@@ -825,7 +834,7 @@ export async function POST(req: NextRequest) {
 
     // Step 6: Return checkout URL
     return NextResponse.json(
-      { success: true, message: "Prescription generated and sent successfully", checkout_url: checkoutUrl},
+      { success: true, message: "Prescription generated and sent successfully", checkout_url: checkoutUrl },
       { status: 200 }
     );
   } catch (err: unknown) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Image from "next/image";
 import type { AnalysisResult } from "@/types/quiz";
 import { NORWOOD_STAGES } from "@/data/quizSteps";
@@ -204,27 +204,69 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
     .map(p => ({ ai: p, shopify: findProduct(catalog, p.name) }))
     .filter(x => x.shopify !== undefined) as { ai: (typeof result.recommendedProducts)[number]; shopify: ShopifyProduct }[];
 
+  // Robust buildMap that always picks a valid COD variant (1 Piece preferred)
   const buildMap = () => {
     const m: Record<number, { variantId: number; price: string; payMethod: "COD" }> = {};
     for (const { shopify } of matched) {
-      const v = shopify.variants.find(v =>
-        (v.option3 === "COD" || v.option2 === "COD") &&
-        (v.option1?.includes("1") || !v.option1?.toLowerCase().includes("piece"))
-      ) ?? shopify.variants[0];
-      if (v) m[shopify.id] = { variantId: v.id, price: v.price, payMethod: "COD" };
+      // 1) Try exact "1 Piece" + COD
+      let variant = shopify.variants.find(
+        v => v.option1 === "1 Piece" && v.option3 === "COD"
+      );
+      // 2) Fallback to any COD variant
+      if (!variant) {
+        variant = shopify.variants.find(v => v.option3 === "COD");
+      }
+      // 3) Last resort: first variant
+      if (!variant) {
+        variant = shopify.variants[0];
+      }
+      if (variant) {
+        m[shopify.id] = {
+          variantId: variant.id,
+          price: variant.price,
+          payMethod: "COD"
+        };
+      } else {
+        console.error(`No variant found for product ${shopify.id}`);
+      }
     }
     return m;
   };
 
-  const [vMap, setVMap] = useState(buildMap);
+  const [vMap, setVMap] = useState(buildMap());
+
+  // Keep vMap in sync when `matched` changes (e.g., after async result load)
+  useEffect(() => {
+    setVMap(buildMap());
+  }, [matched]);
+
   const handleVC = (pid: number, vid: number, price: string) => {
-    setVMap(prev => ({ ...prev, [pid]: { variantId: vid, price, payMethod: "COD" } }));
+    setVMap(prev => ({
+      ...prev,
+      [pid]: { variantId: vid, price, payMethod: "COD" }
+    }));
   };
 
+  // Build checkout items with defensive fallback to ensure variant_id is never empty
   const checkoutItems: CheckoutItem[] = matched
     .map(({ shopify }) => {
-      const s = vMap[shopify.id]; if (!s) return null;
-      return { variant_id: s.variantId, price: s.price, productTitle: shopify.title, payMethod: "COD" };
+      let s = vMap[shopify.id];
+      // If missing or invalid, fall back to a COD variant directly from product
+      if (!s || !s.variantId) {
+        const fallbackVar = shopify.variants.find(v => v.option3 === "COD") ?? shopify.variants[0];
+        if (fallbackVar) {
+          s = { variantId: fallbackVar.id, price: fallbackVar.price, payMethod: "COD" };
+          // Optionally update the map for consistency
+          setVMap(prev => ({ ...prev, [shopify.id]: s }));
+        }
+      }
+      if (!s || !s.variantId) return null;
+      return {
+        variant_id: s.variantId,
+        price: s.price,
+        productTitle: shopify.title,
+        payMethod: "COD"
+      };
     })
     .filter(Boolean) as CheckoutItem[];
 
