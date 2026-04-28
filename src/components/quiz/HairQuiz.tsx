@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { Manrope, Poppins } from "next/font/google";
 import { QUIZ_STEPS, NORWOOD_STAGES } from "@/data/quizSteps";
 import type { Answers, SelectOption, AnalysisResult } from "@/types/quiz";
 
@@ -11,6 +12,20 @@ import StageCard from "./StageCard";
 import NavButtons from "./NavButtons";
 import Disclaimer from "./Disclaimer";
 import AIResult from "./AIResult";
+
+// ── Fonts (only Manrope and Poppins) ───────────────────────────
+const manrope = Manrope({
+  subsets: ["latin"],
+  variable: "--font-manrope",
+  display: "swap",
+});
+
+const poppins = Poppins({
+  weight: ["400", "500", "600", "700"],
+  subsets: ["latin"],
+  variable: "--font-poppins",
+  display: "swap",
+});
 
 // ── Constants ─────────────────────────────────────────────────
 const COOLDOWN_DAYS = 90;
@@ -129,7 +144,7 @@ function LoadingScreen() {
       <div className="w-20 h-20 rounded-full bg-[#eef4eb] flex items-center justify-center mb-8 animate-pulse">
         <img src={LOGO_URL} alt="Logo" className="w-10 h-10 object-contain" />
       </div>
-      <h2 className="font-serif text-2xl font-semibold text-[#111111] mb-3">Preparing Your Report</h2>
+      <h2 className="text-2xl font-semibold text-[#111111] mb-3">Preparing Your Report</h2>
       <p className="text-[15px] text-[#888880] mb-8">{messages[idx]}</p>
       <div className="flex gap-2">
         {[0, 1, 2].map((i) => (
@@ -148,7 +163,7 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
           <path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke="#c0392b" strokeWidth="2" strokeLinecap="round" />
         </svg>
       </div>
-      <h2 className="font-serif text-2xl font-semibold text-[#111111] mb-3">Something went wrong</h2>
+      <h2 className="text-2xl font-semibold text-[#111111] mb-3">Something went wrong</h2>
       <p className="text-[14px] text-[#888880] mb-8 leading-relaxed">{message}</p>
       <button onClick={onRetry} className="bg-[#111111] text-white font-semibold text-[16px] px-8 py-4 rounded-2xl hover:bg-[#222] transition-colors">
         Try Again
@@ -199,7 +214,6 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
 
   return (
     <div className="min-h-screen bg-[#fafaf8] flex flex-col items-center justify-center px-6 text-center max-w-md mx-auto">
-      {/* Back Button - Added at the top */}
       <div className="w-full flex justify-start mb-6">
         <button
           onClick={onBack}
@@ -219,7 +233,7 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
           <circle cx="20" cy="27" r="1.5" fill="#c9860a" />
         </svg>
       </div>
-      <h2 className="font-serif text-[28px] font-semibold text-[#111111] leading-tight mb-3">
+      <h2 className="text-[28px] font-semibold text-[#111111] leading-tight mb-3">
         You already completed the Analysis
       </h2>
       <p className="text-[16px] text-[#555550] mb-1">
@@ -235,7 +249,6 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
         </p>
       </div>
 
-      {/* Prescription Upload */}
       <div className="w-full max-w-sm">
         <p className="text-[14px] text-[#555550] mb-4 leading-relaxed">
           Already have a prescription? Upload it to get the best products matched to your diagnosis.
@@ -284,6 +297,28 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
 
 type AppState = "quiz" | "checking" | "blocked" | "loading" | "result" | "error";
 
+// ── Font wrapper to enforce Manrope & Poppins only ────────────
+function FontWrapper({ children }: { children: React.ReactNode }) {
+  return (
+    <div className={`${manrope.variable} ${poppins.variable}`} style={{ fontFamily: "var(--font-manrope), var(--font-poppins)" }}>
+      <style jsx global>{`
+        /* Force all text to use Manrope or Poppins, no other fonts */
+        div[class*="${manrope.variable}"] *,
+        div[class*="${poppins.variable}"] * {
+          font-family: var(--font-manrope), var(--font-poppins) !important;
+        }
+        h1, h2, h3, h4, .heading, [class*="font-serif"] {
+          font-family: var(--font-poppins), var(--font-manrope) !important;
+        }
+        input, button, textarea, select {
+          font-family: var(--font-manrope), var(--font-poppins) !important;
+        }
+      `}</style>
+      {children}
+    </div>
+  );
+}
+
 export default function HairQuiz() {
   const [current, setCurrent]           = useState(0);
   const [answers, setAnswers]           = useState<Answers>({});
@@ -295,7 +330,6 @@ export default function HairQuiz() {
   const [animKey, setAnimKey]           = useState(0);
   const [contactError, setContactError] = useState("");
 
-  // ── Per-field validation ───────────────────────────────────
   const [emailError, setEmailError]     = useState("");
   const [phoneError, setPhoneError]     = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
@@ -369,7 +403,6 @@ export default function HairQuiz() {
 
   const goNext = useCallback(() => {
     if (step.id === CONTACT_STEP_ID) {
-      // Force-touch both fields to show all errors on submit attempt
       setEmailTouched(true);
       setPhoneTouched(true);
       const eErr = !contactInfo.email.trim()
@@ -478,229 +511,229 @@ export default function HairQuiz() {
     animate();
   };
 
-  if (appState === "checking" || appState === "loading") return <LoadingScreen />;
-  if (appState === "error")   return <ErrorScreen message={errorMsg} onRetry={() => setAppState("quiz")} />;
-  if (appState === "blocked") return <BlockedScreen createdAt={blockedAt} onBack={restart} />;
+  if (appState === "checking" || appState === "loading") return <FontWrapper><LoadingScreen /></FontWrapper>;
+  if (appState === "error")   return <FontWrapper><ErrorScreen message={errorMsg} onRetry={() => setAppState("quiz")} /></FontWrapper>;
+  if (appState === "blocked") return <FontWrapper><BlockedScreen createdAt={blockedAt} onBack={restart} /></FontWrapper>;
 
   if (appState === "result" && result) {
     return (
-      <div className="min-h-screen bg-[#fafaf8]">
-        <div className="w-full h-[3px] bg-[#3a6b2c]" />
-        <div className="flex items-center gap-4 w-full max-w-2xl mx-auto px-6 pt-8 pb-6">
-          <div className="w-14 h-14 rounded-full bg-[#e8ede5] flex items-center justify-center flex-shrink-0">
-            <img src={LOGO_URL} alt="Logo" className="w-8 h-8 object-contain" />
+      <FontWrapper>
+        <div className="min-h-screen bg-[#fafaf8]">
+          <div className="w-full h-[3px] bg-[#3a6b2c]" />
+          <div className="flex items-center gap-4 w-full max-w-2xl mx-auto px-6 pt-8 pb-6">
+            <div className="w-14 h-14 rounded-full bg-[#e8ede5] flex items-center justify-center flex-shrink-0">
+              <img src={LOGO_URL} alt="Logo" className="w-8 h-8 object-contain" />
+            </div>
+            <p className="text-xs font-semibold text-[#888880] tracking-widest uppercase">Your Plan</p>
           </div>
-          <p className="text-xs font-semibold text-[#888880] tracking-widest uppercase">Your Plan</p>
+          <AIResult result={result} onRestart={restart} email={contactInfo.email} answers={answers} phone={contactInfo.phone} />
         </div>
-        <AIResult result={result} onRestart={restart} email={contactInfo.email} answers={answers} phone={contactInfo.phone} />
-      </div>
+      </FontWrapper>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#fafaf8] flex flex-col">
-      <ProgressBar current={current} total={TOTAL_STEPS} />
-      <QuizHeader current={current} total={TOTAL_STEPS} />
+    <FontWrapper>
+      <div className="min-h-screen bg-[#fafaf8] flex flex-col">
+        <ProgressBar current={current} total={TOTAL_STEPS} />
+        <QuizHeader current={current} total={TOTAL_STEPS} />
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-6 mt-8 pb-16">
-        <div key={animKey} className="animate-[fadeUp_0.35s_cubic-bezier(0.4,0,0.2,1)]">
-          <h1 className="font-serif text-[clamp(26px,5vw,38px)] font-semibold text-[#111111] leading-[1.15] mb-3">
-            {step.title}
-          </h1>
-          {step.sub
-            ? <p className="text-[14px] text-[#888880] leading-relaxed mb-8">{step.sub}</p>
-            : <div className="mb-8" />
-          }
+        <main className="flex-1 w-full max-w-2xl mx-auto px-6 mt-8 pb-16">
+          <div key={animKey} className="animate-[fadeUp_0.35s_cubic-bezier(0.4,0,0.2,1)]">
+            <h1 className="text-[clamp(26px,5vw,38px)] font-semibold text-[#111111] leading-[1.15] mb-3">
+              {step.title}
+            </h1>
+            {step.sub
+              ? <p className="text-[14px] text-[#888880] leading-relaxed mb-8">{step.sub}</p>
+              : <div className="mb-8" />
+            }
 
-          {step.type === "text2" && step.fields && step.keys && (
-            <>
-              <div className="flex flex-col gap-4 mb-2">
-                {step.fields.map((field, i) => {
-                  const isContact = step.id === CONTACT_STEP_ID;
-                  const fieldKey  = step.keys![i] as "email" | "phone";
-                  const value     = isContact
-                    ? contactInfo[fieldKey] ?? ""
-                    : ((answers[step.keys![i]] as string) ?? "");
+            {step.type === "text2" && step.fields && step.keys && (
+              <>
+                <div className="flex flex-col gap-4 mb-2">
+                  {step.fields.map((field, i) => {
+                    const isContact = step.id === CONTACT_STEP_ID;
+                    const fieldKey  = step.keys![i] as "email" | "phone";
+                    const value     = isContact
+                      ? contactInfo[fieldKey] ?? ""
+                      : ((answers[step.keys![i]] as string) ?? "");
 
-                  // ── Phone field ──────────────────────────────
-                  if (isContact && fieldKey === "phone") {
-                    const hasError = phoneTouched && !!phoneError;
-                    return (
-                      <div key={field}>
-                        <div
-                          className={`w-full flex items-center bg-[#f0f0ed] border-2 rounded-2xl
-                            px-6 py-5 gap-3 transition-all duration-200
-                            ${hasError
-                              ? "border-red-400 bg-[#fff5f5]"
-                              : "border-transparent focus-within:border-[#3a6b2c] focus-within:bg-white"
-                            }`}
-                        >
-                          <span className="text-[17px] text-[#111111] font-medium select-none flex-shrink-0">
-                            +92
-                          </span>
-                          <div className="w-[1.5px] h-6 bg-[#cccccc] flex-shrink-0" />
-                          <input
-                            type="tel"
-                            placeholder="3001234567"
-                            value={value}
-                            maxLength={10}
-                            onChange={(e) => {
-                              const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
-                              setContactField("phone", digits);
-                            }}
-                            className="flex-1 bg-transparent outline-none text-[17px] text-[#111111] placeholder-[#aaaaaa]"
-                          />
-                          {/* Live digit counter */}
-                          <span
-                            className={`text-[13px] flex-shrink-0 font-medium tabular-nums transition-colors
-                              ${value.length === 10 ? "text-[#3a6b2c]" : hasError ? "text-red-400" : "text-[#aaaaaa]"}`}
+                    if (isContact && fieldKey === "phone") {
+                      const hasError = phoneTouched && !!phoneError;
+                      return (
+                        <div key={field}>
+                          <div
+                            className={`w-full flex items-center bg-[#f0f0ed] border-2 rounded-2xl
+                              px-6 py-5 gap-3 transition-all duration-200
+                              ${hasError
+                                ? "border-red-400 bg-[#fff5f5]"
+                                : "border-transparent focus-within:border-[#3a6b2c] focus-within:bg-white"
+                              }`}
                           >
-                            {value.length}/10
-                          </span>
+                            <span className="text-[17px] text-[#111111] font-medium select-none flex-shrink-0">
+                              +92
+                            </span>
+                            <div className="w-[1.5px] h-6 bg-[#cccccc] flex-shrink-0" />
+                            <input
+                              type="tel"
+                              placeholder="3001234567"
+                              value={value}
+                              maxLength={10}
+                              onChange={(e) => {
+                                const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
+                                setContactField("phone", digits);
+                              }}
+                              className="flex-1 bg-transparent outline-none text-[17px] text-[#111111] placeholder-[#aaaaaa]"
+                            />
+                            <span
+                              className={`text-[13px] flex-shrink-0 font-medium tabular-nums transition-colors
+                                ${value.length === 10 ? "text-[#3a6b2c]" : hasError ? "text-red-400" : "text-[#aaaaaa]"}`}
+                            >
+                              {value.length}/10
+                            </span>
+                          </div>
+                          {hasError && <FieldError message={phoneError} />}
                         </div>
-                        {hasError && <FieldError message={phoneError} />}
-                      </div>
-                    );
-                  }
+                      );
+                    }
 
-                  // ── Email field ──────────────────────────────
-                  if (isContact && fieldKey === "email") {
-                    const hasError = emailTouched && !!emailError;
+                    if (isContact && fieldKey === "email") {
+                      const hasError = emailTouched && !!emailError;
+                      return (
+                        <div key={field}>
+                          <input
+                            type="email"
+                            placeholder="Email Address"
+                            value={value}
+                            onChange={(e) => setContactField("email", e.target.value)}
+                            onBlur={() => {
+                              setEmailTouched(true);
+                              if (!contactInfo.email.trim()) {
+                                setEmailError("Email address is required.");
+                              } else if (!isValidEmail(contactInfo.email)) {
+                                setEmailError("Please enter a valid email address (e.g. name@example.com).");
+                              } else {
+                                setEmailError("");
+                              }
+                            }}
+                            className={`w-full bg-[#f0f0ed] border-2 rounded-2xl px-6 py-5
+                              text-[17px] text-[#111111] placeholder-[#aaaaaa] outline-none
+                              transition-all duration-200
+                              ${hasError
+                                ? "border-red-400 bg-[#fff5f5]"
+                                : "border-transparent focus:border-[#3a6b2c] focus:bg-white"
+                              }`}
+                          />
+                          {hasError && <FieldError message={emailError} />}
+                        </div>
+                      );
+                    }
+
                     return (
-                      <div key={field}>
-                        <input
-                          type="email"
-                          placeholder="Email Address"
-                          value={value}
-                          onChange={(e) => setContactField("email", e.target.value)}
-                          onBlur={() => {
-                            setEmailTouched(true);
-                            if (!contactInfo.email.trim()) {
-                              setEmailError("Email address is required.");
-                            } else if (!isValidEmail(contactInfo.email)) {
-                              setEmailError("Please enter a valid email address (e.g. name@example.com).");
-                            } else {
-                              setEmailError("");
-                            }
-                          }}
-                          className={`w-full bg-[#f0f0ed] border-2 rounded-2xl px-6 py-5
-                            text-[17px] text-[#111111] placeholder-[#aaaaaa] outline-none
-                            transition-all duration-200
-                            ${hasError
-                              ? "border-red-400 bg-[#fff5f5]"
-                              : "border-transparent focus:border-[#3a6b2c] focus:bg-white"
-                            }`}
-                        />
-                        {hasError && <FieldError message={emailError} />}
-                      </div>
+                      <input
+                        key={field}
+                        type="text"
+                        placeholder={field}
+                        value={value}
+                        onChange={(e) => setTextField(step.keys![i], e.target.value)}
+                        className="w-full bg-[#f0f0ed] border-2 border-transparent rounded-2xl px-6 py-5
+                          text-[17px] text-[#111111] placeholder-[#aaaaaa] outline-none
+                          focus:border-[#3a6b2c] focus:bg-white transition-all duration-200"
+                      />
                     );
-                  }
+                  })}
+                </div>
 
-                  // ── Generic text2 field ──────────────────────
-                  return (
-                    <input
-                      key={field}
-                      type="text"
-                      placeholder={field}
-                      value={value}
-                      onChange={(e) => setTextField(step.keys![i], e.target.value)}
-                      className="w-full bg-[#f0f0ed] border-2 border-transparent rounded-2xl px-6 py-5
-                        text-[17px] text-[#111111] placeholder-[#aaaaaa] outline-none
-                        focus:border-[#3a6b2c] focus:bg-white transition-all duration-200"
-                    />
-                  );
-                })}
-              </div>
+                {contactError && <p className="text-[13px] text-red-500 mt-3 px-1">{contactError}</p>}
 
-              {contactError && <p className="text-[13px] text-red-500 mt-3 px-1">{contactError}</p>}
+                <div className="mt-7 flex gap-3">
+                  {current > 0 && <BackButton onClick={goBack} />}
+                  <button
+                    onClick={goNext}
+                    disabled={!complete}
+                    className="flex-1 bg-[#111111] hover:bg-[#222] disabled:bg-[#cccccc] disabled:cursor-not-allowed
+                      text-white font-semibold text-[17px] py-5 px-7 rounded-2xl transition-all duration-200 active:scale-[0.99]"
+                  >
+                    Continue
+                  </button>
+                </div>
+              </>
+            )}
 
-              <div className="mt-7 flex gap-3">
-                {current > 0 && <BackButton onClick={goBack} />}
-                <button
-                  onClick={goNext}
-                  disabled={!complete}
-                  className="flex-1 bg-[#111111] hover:bg-[#222] disabled:bg-[#cccccc] disabled:cursor-not-allowed
-                    text-white font-semibold text-[17px] py-5 px-7 rounded-2xl transition-all duration-200 active:scale-[0.99]"
-                >
-                  Continue
-                </button>
-              </div>
-            </>
-          )}
+            {step.type === "single" && step.options && step.key && (
+              <>
+                <div className="flex flex-col gap-3">
+                  {step.options.map((o) => {
+                    const label = getOptionLabel(o);
+                    const tag   = getOptionTag(o);
+                    const dis   = isOptionDisabled(o);
+                    return (
+                      <OptionButton
+                        key={label}
+                        label={label}
+                        tag={tag}
+                        disabled={dis}
+                        selected={answers[step.key!] === label}
+                        onClick={() => setSingle(step.key!, label, step.autoAdvance && !dis)}
+                      />
+                    );
+                  })}
+                </div>
+                <NavButtons onBack={goBack} onNext={goNext} canNext={complete} showBack={current > 0} />
+              </>
+            )}
 
-          {step.type === "single" && step.options && step.key && (
-            <>
-              <div className="flex flex-col gap-3">
-                {step.options.map((o) => {
-                  const label = getOptionLabel(o);
-                  const tag   = getOptionTag(o);
-                  const dis   = isOptionDisabled(o);
-                  return (
-                    <OptionButton
-                      key={label}
-                      label={label}
-                      tag={tag}
-                      disabled={dis}
-                      selected={answers[step.key!] === label}
-                      onClick={() => setSingle(step.key!, label, step.autoAdvance && !dis)}
-                    />
-                  );
-                })}
-              </div>
-              <NavButtons onBack={goBack} onNext={goNext} canNext={complete} showBack={current > 0} />
-            </>
-          )}
+            {step.type === "stages" && step.key && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  {NORWOOD_STAGES.map((s) => (
+                    <StageCard key={s.n} stage={s} selected={answers[step.key!] === s.n} onClick={() => setStage(step.key!, s.n)} />
+                  ))}
+                </div>
+                <NavButtons onBack={goBack} onNext={goNext} canNext={complete} showBack={current > 0} />
+              </>
+            )}
 
-          {step.type === "stages" && step.key && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                {NORWOOD_STAGES.map((s) => (
-                  <StageCard key={s.n} stage={s} selected={answers[step.key!] === s.n} onClick={() => setStage(step.key!, s.n)} />
-                ))}
-              </div>
-              <NavButtons onBack={goBack} onNext={goNext} canNext={complete} showBack={current > 0} />
-            </>
-          )}
+            {step.type === "multi" && step.options && step.key && (
+              <>
+                <p className="text-[12px] font-semibold text-[#888880] tracking-wider uppercase mb-4">Select all that apply</p>
+                <div className="flex flex-col gap-3">
+                  {step.options.map((o) => {
+                    const label = getOptionLabel(o);
+                    const sel   = ((answers[step.key!] as string[]) ?? []).includes(label);
+                    return (
+                      <button
+                        key={label}
+                        onClick={() => setMulti(step.key!, label)}
+                        className={`w-full flex items-center gap-4 px-6 py-5 rounded-2xl text-left text-[17px] border-2 transition-all duration-200
+                          ${sel ? "bg-[#eef4eb] border-[#3a6b2c] text-[#3a6b2c] font-medium" : "bg-[#f0f0ed] border-transparent text-[#111111] hover:bg-[#e4e4e0]"}`}
+                      >
+                        <span className={`w-[22px] h-[22px] rounded-md border-2 flex-shrink-0 flex items-center justify-center transition-all duration-200 ${sel ? "border-[#3a6b2c] bg-[#3a6b2c]" : "border-[#d5d5cf]"}`}>
+                          {sel && (
+                            <svg viewBox="0 0 12 10" fill="none" className="w-3 h-3">
+                              <path d="M1 5l3.5 3.5L11 1" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          )}
+                        </span>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <NavButtons
+                  onBack={goBack}
+                  onNext={goNext}
+                  canNext={complete}
+                  showBack={current > 0}
+                  nextLabel="Generate My Plan"
+                />
+              </>
+            )}
 
-          {step.type === "multi" && step.options && step.key && (
-            <>
-              <p className="text-[12px] font-semibold text-[#888880] tracking-wider uppercase mb-4">Select all that apply</p>
-              <div className="flex flex-col gap-3">
-                {step.options.map((o) => {
-                  const label = getOptionLabel(o);
-                  const sel   = ((answers[step.key!] as string[]) ?? []).includes(label);
-                  return (
-                    <button
-                      key={label}
-                      onClick={() => setMulti(step.key!, label)}
-                      className={`w-full flex items-center gap-4 px-6 py-5 rounded-2xl text-left text-[17px] border-2 transition-all duration-200
-                        ${sel ? "bg-[#eef4eb] border-[#3a6b2c] text-[#3a6b2c] font-medium" : "bg-[#f0f0ed] border-transparent text-[#111111] hover:bg-[#e4e4e0]"}`}
-                    >
-                      <span className={`w-[22px] h-[22px] rounded-md border-2 flex-shrink-0 flex items-center justify-center transition-all duration-200 ${sel ? "border-[#3a6b2c] bg-[#3a6b2c]" : "border-[#d5d5cf]"}`}>
-                        {sel && (
-                          <svg viewBox="0 0 12 10" fill="none" className="w-3 h-3">
-                            <path d="M1 5l3.5 3.5L11 1" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        )}
-                      </span>
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-              <NavButtons
-                onBack={goBack}
-                onNext={goNext}
-                canNext={complete}
-                showBack={current > 0}
-                nextLabel="Generate My Plan"
-              />
-            </>
-          )}
-
-          <Disclaimer />
-        </div>
-      </main>
-    </div>
+            <Disclaimer />
+          </div>
+        </main>
+      </div>
+    </FontWrapper>
   );
 }
