@@ -179,7 +179,7 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
       const formData = new FormData();
       formData.append("pdf", file);
 
-      const res = await fetch("https://l8wlljm3-8000.inc1.devtunnels.ms/api/lookup-prescription/", {
+      const res = await fetch("https://api.radiance360.shop/api/lookup-prescription/", {
         method: "POST",
         body: formData,
       });

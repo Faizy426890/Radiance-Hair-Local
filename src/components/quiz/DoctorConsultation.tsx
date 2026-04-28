@@ -15,27 +15,24 @@ type DayOption  = "today" | "tomorrow";
 
 // ── Time Slots ─────────────────────────────────────────────────
 const TIME_SLOTS = [
-  { label: "9:00 AM",  hour: 9  },
-  { label: "10:00 AM", hour: 10 },
-  { label: "11:00 AM", hour: 11 },
-  { label: "12:00 PM", hour: 12 },
-  { label: "2:00 PM",  hour: 14 },
-  { label: "3:00 PM",  hour: 15 },
-  { label: "4:00 PM",  hour: 16 },
-  { label: "5:00 PM",  hour: 17 },
-  { label: "6:00 PM",  hour: 18 },
+  { label: "9:00AM",   hour: 9,  minute: 0  },
+  { label: "9:30AM",   hour: 9,  minute: 30 },
+  { label: "10:00AM",  hour: 10, minute: 0  },
+  { label: "10:30AM",  hour: 10, minute: 30 },
+  { label: "11:00AM",  hour: 11, minute: 0  },
+  { label: "11:30AM",  hour: 11, minute: 30 },
+  { label: "12:00PM",  hour: 12, minute: 0  },
+  { label: "12:30PM",  hour: 12, minute: 30 },
+  { label: "1:00PM",   hour: 13, minute: 0  },
+  { label: "1:30PM",   hour: 13, minute: 30 },
+  { label: "2:00PM",   hour: 14, minute: 0  },
+  { label: "2:30PM",   hour: 14, minute: 30 },
+  { label: "3:00PM",   hour: 15, minute: 0  },
+  { label: "3:30PM",   hour: 15, minute: 30 },
+  { label: "4:00PM",   hour: 16, minute: 0  },
+  { label: "4:30PM",   hour: 16, minute: 30 },
+  { label: "5:00PM",   hour: 17, minute: 0  },
 ];
-
-function buildStartTime(day: DayOption, hour: number): string {
-  const now  = new Date();
-  const base = new Date(
-    day === "tomorrow"
-      ? now.getTime() + 86_400_000
-      : now.getTime()
-  );
-  base.setHours(hour, 0, 0, 0);
-  return base.toISOString();
-}
 
 function formatDisplayDate(day: DayOption): string {
   const now  = new Date();
@@ -72,15 +69,23 @@ export default function DoctorConsultation({
   const router = useRouter();
   const [step,        setStep]        = useState<BookingStep>("day");
   const [selectedDay, setSelectedDay] = useState<DayOption | null>(null);
-  const [selectedSlot, setSelectedSlot] = useState<{ label: string; hour: number } | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<{ label: string; hour: number; minute: number } | null>(null);
   const [loading,     setLoading]     = useState(false);
   const [error,       setError]       = useState("");
 
   // Filter out past slots when today is chosen
   const availableSlots = useMemo(() => {
     if (selectedDay !== "today") return TIME_SLOTS;
-    const nowHour = new Date().getHours();
-    return TIME_SLOTS.filter((s) => s.hour > nowHour + 1);
+    const now = new Date();
+    const nowHour = now.getHours();
+    const nowMinute = now.getMinutes();
+    
+    return TIME_SLOTS.filter((s) => {
+      // Slot must be at least 1.5 hours in the future
+      if (s.hour > nowHour + 1) return true;
+      if (s.hour === nowHour + 1) return s.minute > nowMinute;
+      return false;
+    });
   }, [selectedDay]);
 
   const stepIndex = { day: 0, slot: 1, confirm: 2, success: 3 }[step];
@@ -91,35 +96,38 @@ export default function DoctorConsultation({
     setStep("slot");
   };
 
-  const handleSlotSelect = (slot: { label: string; hour: number }) => {
+  const handleSlotSelect = (slot: { label: string; hour: number; minute: number }) => {
     setSelectedSlot(slot);
     setStep("confirm");
   };
 
   const handleSchedule = async () => {
-    if (!selectedDay || !selectedSlot) return;
+    if (!selectedSlot) return;
     setLoading(true);
     setError("");
     try {
-      const startTime = buildStartTime(selectedDay, selectedSlot.hour);
-      const res = await fetch("/api/create-zoom-meeting", {
+      const res = await fetch("https://api.radiance360.shop/api/shopify-slot-checkout/", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email,
-          patientName,
-          startTime,
-          timeSlot: selectedSlot.label,
+          slot: selectedSlot.label, // Format: "9:30AM", "1:00PM", etc.
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || "Failed to create meeting.");
+      const data = await res.json(); 
+      console.log("data",data)
       
-      // Navigate to home page immediately after successful scheduling
-      router.push("/");
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to create checkout.");
+      }
+      
+      // Redirect to Shopify checkout URL
+      if (data.checkout_url) {
+        window.location.href = data.checkout_url;
+      } else {
+        throw new Error("No checkout URL received.");
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
       setLoading(false);
     }
   };
@@ -171,7 +179,7 @@ export default function DoctorConsultation({
               Choose a day to get started.
             </p>
             <div className="grid grid-cols-2 gap-3">
-              {(["today", "tomorrow"] as DayOption[]).map((day) => (
+              {(["tomorrow"] as DayOption[]).map((day) => (
                 <button
                   key={day}
                   onClick={() => handleDaySelect(day)}
@@ -222,7 +230,7 @@ export default function DoctorConsultation({
               <div className="grid grid-cols-3 gap-2">
                 {availableSlots.map((slot) => (
                   <button
-                    key={slot.hour}
+                    key={`${slot.hour}-${slot.minute}`}
                     onClick={() => handleSlotSelect(slot)}
                     className="py-3 px-2 rounded-xl border-2 border-[#e5e5e0] bg-white text-[13px] font-semibold
                       text-[#111111] hover:border-[#3a6b2c] hover:bg-[#eef4eb] hover:text-[#3a6b2c]
@@ -274,9 +282,9 @@ export default function DoctorConsultation({
             </div>
 
             <div className="bg-[#eef4eb] rounded-xl px-4 py-3 mb-5 flex gap-2">
-              <span className="text-[#3a6b2c] text-[14px] mt-0.5">📧</span>
+              <span className="text-[#3a6b2c] text-[14px] mt-0.5">🛒</span>
               <p className="text-[12px] text-[#2a4a1c] leading-relaxed">
-                A Zoom meeting link will be sent to <strong>{email}</strong> once confirmed.
+                You'll be redirected to checkout to complete your booking.
               </p>
             </div>
 
@@ -298,11 +306,11 @@ export default function DoctorConsultation({
                   <svg className="animate-spin w-5 h-5" viewBox="0 0 24 24" fill="none">
                     <circle cx="12" cy="12" r="10" stroke="white" strokeWidth="3" strokeDasharray="31.4 31.4" strokeLinecap="round"/>
                   </svg>
-                  Scheduling…
+                  Processing…
                 </>
               ) : (
                 <>
-                  Schedule Appointment
+                  Proceed to Checkout
                   <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5">
                     <path d="M5 12h14M13 6l6 6-6 6" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>

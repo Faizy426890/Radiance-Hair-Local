@@ -25,7 +25,7 @@ interface ShopifyVariant {
 }
 interface ShopifyProduct { id: number; title: string; vendor: string; image: string; variants: ShopifyVariant[]; }
 interface DataJson { products: ShopifyProduct[]; }
-interface CheckoutItem { variant_id: number; price: string; productTitle: string; payMethod: "Prepaid" | "COD"; }
+interface CheckoutItem { variant_id: number; price: string; productTitle: string; payMethod: "COD"; }
 
 function tokenise(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9\s]/g, "").split(/\s+/).filter(Boolean);
@@ -96,17 +96,14 @@ function ProductCard({ product, priority, onVariantChange }: {
   const isShampoo = qOpts.length === 0;
   const defQty = isShampoo ? (product.variants[0]?.option1 ?? "") : (qOpts[0] ?? "1 Piece");
   const [qty, setQty] = useState(defQty);
-  const [pay, setPay] = useState<"Prepaid" | "COD">("Prepaid");
 
-  const resolveV = (q: string, pm: "Prepaid" | "COD") => {
-    if (isShampoo) return product.variants.find(v => v.option2 === pm || v.option1 === pm) ?? product.variants[0];
-    return product.variants.find(v => v.option1 === q && (v.option3 === pm || v.option2 === pm)) ?? product.variants[0];
+  const resolveV = (q: string) => {
+    if (isShampoo) return product.variants.find(v => v.option2 === "COD" || v.option1 === "COD") ?? product.variants[0];
+    return product.variants.find(v => v.option1 === q && (v.option3 === "COD" || v.option2 === "COD")) ?? product.variants[0];
   };
 
-  const av = resolveV(qty, pay);
+  const av = resolveV(qty);
   const disc = av ? pct(av.price, av.compare_at_price) : null;
-  const prepV = resolveV(qty, "Prepaid"), codV = resolveV(qty, "COD");
-  const savings = prepV && codV && pay === "Prepaid" ? Number(codV.price) - Number(prepV.price) : 0;
 
   return (
     <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
@@ -145,7 +142,7 @@ function ProductCard({ product, priority, onVariantChange }: {
           <div className="flex gap-1.5 flex-wrap">
             {qOpts.map(q => (
               <button key={q}
-                onClick={() => { setQty(q); const v = resolveV(q, pay); if (v) onVariantChange(v.id, v.price); }}
+                onClick={() => { setQty(q); const v = resolveV(q); if (v) onVariantChange(v.id, v.price); }}
                 className={`px-3 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
                   qty === q
                     ? "border-[#2D6A2D] bg-[#2D6A2D] text-white"
@@ -154,27 +151,16 @@ function ProductCard({ product, priority, onVariantChange }: {
             ))}
           </div>
         )}
-        <div className="grid grid-cols-2 gap-2">
-          {(["Prepaid", "COD"] as const).map(m => {
-            const v = resolveV(qty, m); if (!v) return null;
-            return (
-              <button key={m} onClick={() => { setPay(m); onVariantChange(v.id, v.price); }}
-                className={`px-3 py-2 rounded-xl text-left border transition-all ${
-                  pay === m
-                    ? "border-[#2D6A2D] bg-[#edecec] text-black"
-                    : "border-gray-200 text-gray-600 hover:border-[#4ba54b] bg-white"
-                }`}>
-                <span className="block text-[11px] font-bold">{m}</span>
-                <span className="block text-[10px] mt-0.5 opacity-70">{fmt(v.price)}</span>
-              </button>
-            );
-          })}
+        
+        <div className="bg-[#E8F0E8] border border-[#c8dfc8] rounded-xl px-4 py-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="block text-[12px] font-bold text-[#2D6A2D]">Cash on Delivery</span>
+              <span className="block text-[10px] text-gray-600 mt-0.5">Pay when you receive</span>
+            </div>
+            <span className="text-[16px] font-black text-gray-900">{av && fmt(av.price)}</span>
+          </div>
         </div>
-        {savings > 0 && (
-          <p className="text-[11px] text-[#2D6A2D] font-semibold bg-[#E8F0E8] rounded-lg px-3 py-1.5">
-            🌿 Save {fmt(savings)} with Prepaid
-          </p>
-        )}
       </div>
     </div>
   );
@@ -194,7 +180,7 @@ function OrderSummary({ items }: { items: CheckoutItem[] }) {
             <span className="text-[13px] text-gray-600 truncate">
               {item.productTitle}
               <span className="ml-1.5 text-[10px] font-medium text-[#2D6A2D] bg-[#E8F0E8] px-1.5 py-0.5 rounded-full">
-                {item.payMethod}
+                COD
               </span>
             </span>
             <span className="text-[13px] font-bold text-gray-900 ml-3 flex-shrink-0">{fmt(item.price)}</span>
@@ -219,29 +205,26 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
     .filter(x => x.shopify !== undefined) as { ai: (typeof result.recommendedProducts)[number]; shopify: ShopifyProduct }[];
 
   const buildMap = () => {
-    const m: Record<number, { variantId: number; price: string; payMethod: "Prepaid" | "COD" }> = {};
+    const m: Record<number, { variantId: number; price: string; payMethod: "COD" }> = {};
     for (const { shopify } of matched) {
       const v = shopify.variants.find(v =>
-        (v.option3 === "Prepaid" || v.option2 === "Prepaid") &&
+        (v.option3 === "COD" || v.option2 === "COD") &&
         (v.option1?.includes("1") || !v.option1?.toLowerCase().includes("piece"))
       ) ?? shopify.variants[0];
-      if (v) m[shopify.id] = { variantId: v.id, price: v.price, payMethod: "Prepaid" };
+      if (v) m[shopify.id] = { variantId: v.id, price: v.price, payMethod: "COD" };
     }
     return m;
   };
 
   const [vMap, setVMap] = useState(buildMap);
   const handleVC = (pid: number, vid: number, price: string) => {
-    const prod = catalog.find(p => p.id === pid);
-    const v = prod?.variants.find(v => v.id === vid);
-    const pm: "Prepaid" | "COD" = (v?.option3 ?? v?.option2 ?? "").includes("COD") ? "COD" : "Prepaid";
-    setVMap(prev => ({ ...prev, [pid]: { variantId: vid, price, payMethod: pm } }));
+    setVMap(prev => ({ ...prev, [pid]: { variantId: vid, price, payMethod: "COD" } }));
   };
 
   const checkoutItems: CheckoutItem[] = matched
     .map(({ shopify }) => {
       const s = vMap[shopify.id]; if (!s) return null;
-      return { variant_id: s.variantId, price: s.price, productTitle: shopify.title, payMethod: s.payMethod };
+      return { variant_id: s.variantId, price: s.price, productTitle: shopify.title, payMethod: "COD" };
     })
     .filter(Boolean) as CheckoutItem[];
 

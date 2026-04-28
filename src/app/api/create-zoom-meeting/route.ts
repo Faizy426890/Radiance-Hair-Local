@@ -203,7 +203,7 @@ export async function POST(req: Request) {
     try {
       debugLog("CALLING BOT SERVICE");
 
-      botResult = await axios.post("http://localhost:4000/schedule-bot", {
+      botResult = await axios.post("https://api.radiance360.shop/schedule-bot", {
         start_url: meeting.start_url,
         start_time: startTime,
         patientName: patientName || "Patient",

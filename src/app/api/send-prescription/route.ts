@@ -725,45 +725,44 @@ export async function POST(req: NextRequest) {
     const pdfFilename = `Radiance_Prescription_${result.patientName.replace(/\s+/g, "_")}.pdf`;
 
     // Step 1: Generate Shopify checkout link
-    // let checkoutUrl = "";
-    // try {
-    //   const checkoutRes = await fetch(
-    //     `${process.env.PRODUCTION_URL}/api/shopify/multi-checkout/`,
-    //     {
-    //       method: "POST",
-    //       headers: { "Content-Type": "application/json" },
-    //       body: JSON.stringify({
-    //         items: checkoutItems.map((i: any) => ({
-    //           variant_id: String(i.variant_id),
-    //           quantity: 1,
-    //         })),
-    //       }),
-    //     }
-    //   );
-    //   const checkoutData = await checkoutRes.json();
-    //   if (!checkoutRes.ok || !checkoutData.checkout_url) {
-    //     throw new Error(checkoutData.error ?? "Could not generate checkout link.");
-    //   }
-    //   checkoutUrl = checkoutData.checkout_url;
-    // } catch (err) {
-    //   return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
-    // }
+    let checkoutUrl = "";
+    try {
+      const checkoutRes = await fetch(
+        `${process.env.PRODUCTION_URL}/api/shopify/multi-checkout/`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: checkoutItems.map((i: any) => ({
+              variant_id: String(i.variant_id),
+              quantity: 1,
+            })),
+          }),
+        }
+      );
+      const checkoutData = await checkoutRes.json();
+      if (!checkoutRes.ok || !checkoutData.checkout_url) {
+        throw new Error(checkoutData.error ?? "Could not generate checkout link.");
+      }
+      checkoutUrl = checkoutData.checkout_url;
+    } catch (err) {
+      return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
+    }
 
-    // Step 2: Generate PDF
     const pdfBuffer = await generatePrescriptionPDF(result, answers);
 
     // Step 3: Send to Django
-    // const whatsApp = await sendToDjango(normalizedEmail, phone, pdfBuffer, pdfFilename, checkoutUrl);
+    const whatsApp = await sendToDjango(normalizedEmail, phone, pdfBuffer, pdfFilename, checkoutUrl);
 
     // // Step 4: Send email
-    // const pdfPath    = whatsApp.data.pdf;
-    // const originalName = pdfPath.split("/").pop();
+    const pdfPath    = whatsApp.data.pdf;
+    const originalName = pdfPath.split("/").pop();
     const newName    = `Prescription-${pdfBuffer}`;
 
     const emailSent = await sendPrescriptionEmail(normalizedEmail, result.patientName, pdfBuffer, newName);
     if (!emailSent) {
       return NextResponse.json({ error: "Failed to send email" }, { status: 500 });
-    }
+    } 
 
     // Step 5: Update database
     const col = await getContactsCol();
@@ -780,7 +779,7 @@ export async function POST(req: NextRequest) {
 
     // Step 6: Return checkout URL
     return NextResponse.json(
-      { success: true, message: "Prescription generated and sent successfully", checkout_url: "checkoutUrl" },
+      { success: true, message: "Prescription generated and sent successfully", checkout_url: checkoutUrl},
       { status: 200 }
     );
   } catch (err: unknown) {
