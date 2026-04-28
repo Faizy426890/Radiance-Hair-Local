@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { Manrope, Poppins } from "next/font/google";
+import { useState, useCallback, useEffect } from "react";
+// ❌ Remove next/font imports
+// import { Manrope, Poppins } from "next/font/google";
 import { QUIZ_STEPS, NORWOOD_STAGES } from "@/data/quizSteps";
 import type { Answers, SelectOption, AnalysisResult } from "@/types/quiz";
 
@@ -13,21 +14,7 @@ import NavButtons from "./NavButtons";
 import Disclaimer from "./Disclaimer";
 import AIResult from "./AIResult";
 
-// ── Fonts (only Manrope and Poppins) ───────────────────────────
-const manrope = Manrope({
-  subsets: ["latin"],
-  variable: "--font-manrope",
-  display: "swap",
-});
-
-const poppins = Poppins({
-  weight: ["400", "500", "600", "700"],
-  subsets: ["latin"],
-  variable: "--font-poppins",
-  display: "swap",
-});
-
-// ── Constants ─────────────────────────────────────────────────
+// ── Constants (unchanged) ─────────────────────────────────────
 const COOLDOWN_DAYS = 90;
 const CONTACT_STEP_ID = "contact";
 const LOGO_URL = "https://res.cloudinary.com/daxjhteb5/image/upload/v1776740481/logomark_ycue4d.png";
@@ -44,6 +31,7 @@ const CONTACT_STEP = {
 const ALL_STEPS = [CONTACT_STEP, ...QUIZ_STEPS];
 const TOTAL_STEPS = ALL_STEPS.length;
 
+// ── Helper functions (unchanged) ──────────────────────────────
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
@@ -88,11 +76,11 @@ function isStepComplete(
 }
 
 function timeAgo(dateStr: string): string {
-  const diff  = Date.now() - new Date(dateStr).getTime();
-  const mins  = Math.floor(diff / 60_000);
+  const diff = Date.now() - new Date(dateStr).getTime();
+  const mins = Math.floor(diff / 60_000);
   const hours = Math.floor(diff / 3_600_000);
-  const days  = Math.floor(diff / 86_400_000);
-  if (days  >= 1) return `${days} day${days !== 1 ? "s" : ""} ago`;
+  const days = Math.floor(diff / 86_400_000);
+  if (days >= 1) return `${days} day${days !== 1 ? "s" : ""} ago`;
   if (hours >= 1) return `${hours} hour${hours !== 1 ? "s" : ""} ago`;
   return `${Math.max(1, mins)} minute${mins !== 1 ? "s" : ""} ago`;
 }
@@ -104,6 +92,7 @@ function daysRemaining(dateStr: string): number {
   return Math.max(0, COOLDOWN_DAYS - elapsed);
 }
 
+// ── Sub-components (unchanged except font wrapper) ────────────
 function FieldError({ message }: { message: string }) {
   return (
     <p className="text-[13px] text-red-500 px-2 flex items-center gap-1 mt-1">
@@ -173,7 +162,7 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
 }
 
 function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () => void }) {
-  const ago       = timeAgo(createdAt);
+  const ago = timeAgo(createdAt);
   const remaining = daysRemaining(createdAt);
 
   const [uploadState, setUploadState] = useState<"idle" | "uploading" | "error">("idle");
@@ -297,45 +286,62 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
 
 type AppState = "quiz" | "checking" | "blocked" | "loading" | "result" | "error";
 
+// ── Runtime font loader ────────────────────────────────────────
+function FontLoader() {
+  useEffect(() => {
+    if (!document.querySelector('#google-fonts-manrope-poppins')) {
+      const link = document.createElement('link');
+      link.id = 'google-fonts-manrope-poppins';
+      link.href = 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap';
+      link.rel = 'stylesheet';
+      document.head.appendChild(link);
+    }
+  }, []);
+  return null;
+}
+
 // ── Font wrapper to enforce Manrope & Poppins only ────────────
 function FontWrapper({ children }: { children: React.ReactNode }) {
   return (
-    <div className={`${manrope.variable} ${poppins.variable}`} style={{ fontFamily: "var(--font-manrope), var(--font-poppins)" }}>
-      <style jsx global>{`
-        /* Force all text to use Manrope or Poppins, no other fonts */
-        div[class*="${manrope.variable}"] *,
-        div[class*="${poppins.variable}"] * {
-          font-family: var(--font-manrope), var(--font-poppins) !important;
-        }
-        h1, h2, h3, h4, .heading, [class*="font-serif"] {
-          font-family: var(--font-poppins), var(--font-manrope) !important;
-        }
-        input, button, textarea, select {
-          font-family: var(--font-manrope), var(--font-poppins) !important;
-        }
-      `}</style>
-      {children}
-    </div>
+    <>
+      <FontLoader />
+      <div style={{ fontFamily: "'Manrope', 'Poppins', sans-serif" }}>
+        <style jsx global>{`
+          /* Force all text to use Manrope or Poppins, no other fonts */
+          * {
+            font-family: 'Manrope', 'Poppins', sans-serif !important;
+          }
+          h1, h2, h3, h4, .heading, [class*="font-serif"] {
+            font-family: 'Poppins', 'Manrope', sans-serif !important;
+          }
+          input, button, textarea, select {
+            font-family: 'Manrope', 'Poppins', sans-serif !important;
+          }
+        `}</style>
+        {children}
+      </div>
+    </>
   );
 }
 
+// ── Main Component ─────────────────────────────────────────────
 export default function HairQuiz() {
-  const [current, setCurrent]           = useState(0);
-  const [answers, setAnswers]           = useState<Answers>({});
-  const [contactInfo, setContactInfo]   = useState({ email: "", phone: "" });
-  const [appState, setAppState]         = useState<AppState>("quiz");
-  const [result, setResult]             = useState<AnalysisResult | null>(null);
-  const [errorMsg, setErrorMsg]         = useState("");
-  const [blockedAt, setBlockedAt]       = useState("");
-  const [animKey, setAnimKey]           = useState(0);
+  const [current, setCurrent] = useState(0);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [contactInfo, setContactInfo] = useState({ email: "", phone: "" });
+  const [appState, setAppState] = useState<AppState>("quiz");
+  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [blockedAt, setBlockedAt] = useState("");
+  const [animKey, setAnimKey] = useState(0);
   const [contactError, setContactError] = useState("");
 
-  const [emailError, setEmailError]     = useState("");
-  const [phoneError, setPhoneError]     = useState("");
+  const [emailError, setEmailError] = useState("");
+  const [phoneError, setPhoneError] = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [phoneTouched, setPhoneTouched] = useState(false);
 
-  const step     = ALL_STEPS[current];
+  const step = ALL_STEPS[current];
   const complete = isStepComplete(step, answers, contactInfo);
 
   const animate = useCallback(() => {
@@ -363,7 +369,7 @@ export default function HairQuiz() {
           body: JSON.stringify({
             answers: finalAnswers,
             email: contactInfo.email,
-            phone: `92` + contactInfo.phone,
+            phone: `92${contactInfo.phone}`,
           }),
         });
         const data = await res.json();
@@ -512,7 +518,7 @@ export default function HairQuiz() {
   };
 
   if (appState === "checking" || appState === "loading") return <FontWrapper><LoadingScreen /></FontWrapper>;
-  if (appState === "error")   return <FontWrapper><ErrorScreen message={errorMsg} onRetry={() => setAppState("quiz")} /></FontWrapper>;
+  if (appState === "error") return <FontWrapper><ErrorScreen message={errorMsg} onRetry={() => setAppState("quiz")} /></FontWrapper>;
   if (appState === "blocked") return <FontWrapper><BlockedScreen createdAt={blockedAt} onBack={restart} /></FontWrapper>;
 
   if (appState === "result" && result) {
@@ -553,8 +559,8 @@ export default function HairQuiz() {
                 <div className="flex flex-col gap-4 mb-2">
                   {step.fields.map((field, i) => {
                     const isContact = step.id === CONTACT_STEP_ID;
-                    const fieldKey  = step.keys![i] as "email" | "phone";
-                    const value     = isContact
+                    const fieldKey = step.keys![i] as "email" | "phone";
+                    const value = isContact
                       ? contactInfo[fieldKey] ?? ""
                       : ((answers[step.keys![i]] as string) ?? "");
 
@@ -665,8 +671,8 @@ export default function HairQuiz() {
                 <div className="flex flex-col gap-3">
                   {step.options.map((o) => {
                     const label = getOptionLabel(o);
-                    const tag   = getOptionTag(o);
-                    const dis   = isOptionDisabled(o);
+                    const tag = getOptionTag(o);
+                    const dis = isOptionDisabled(o);
                     return (
                       <OptionButton
                         key={label}
@@ -700,7 +706,7 @@ export default function HairQuiz() {
                 <div className="flex flex-col gap-3">
                   {step.options.map((o) => {
                     const label = getOptionLabel(o);
-                    const sel   = ((answers[step.key!] as string[]) ?? []).includes(label);
+                    const sel = ((answers[step.key!] as string[]) ?? []).includes(label);
                     return (
                       <button
                         key={label}

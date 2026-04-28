@@ -1,44 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Manrope, Poppins } from "next/font/google";
-
-// ── Fonts (only Manrope and Poppins) ───────────────────────────
-const manrope = Manrope({
-  subsets: ["latin"],
-  variable: "--font-manrope",
-  display: "swap",
-});
-
-const poppins = Poppins({
-  weight: ["400", "500", "600", "700"],
-  subsets: ["latin"],
-  variable: "--font-poppins",
-  display: "swap",
-});
-
-// ── Font wrapper to enforce Manrope & Poppins only ────────────
-function FontWrapper({ children }: { children: React.ReactNode }) {
-  return (
-    <div className={`${manrope.variable} ${poppins.variable}`} style={{ fontFamily: "var(--font-manrope), var(--font-poppins)" }}>
-      <style jsx global>{`
-        /* Force all text to use Manrope or Poppins, no other fonts */
-        div[class*="${manrope.variable}"] *,
-        div[class*="${poppins.variable}"] * {
-          font-family: var(--font-manrope), var(--font-poppins) !important;
-        }
-        h1, h2, h3, h4, .heading, [class*="font-serif"] {
-          font-family: var(--font-poppins), var(--font-manrope) !important;
-        }
-        input, button, textarea, select {
-          font-family: var(--font-manrope), var(--font-poppins) !important;
-        }
-      `}</style>
-      {children}
-    </div>
-  );
-}
 
 // ── Types ──────────────────────────────────────────────────────
 interface DoctorConsultationProps {
@@ -97,6 +60,45 @@ function StepDot({ active, done }: { active: boolean; done: boolean }) {
   );
 }
 
+// ── Font Loader (runtime, avoids build-time fetch) ────────────
+function FontLoader() {
+  useEffect(() => {
+    // Add Google Fonts link only once
+    if (!document.querySelector('#google-fonts-manrope-poppins')) {
+      const link = document.createElement('link');
+      link.id = 'google-fonts-manrope-poppins';
+      link.href = 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap';
+      link.rel = 'stylesheet';
+      document.head.appendChild(link);
+    }
+  }, []);
+  return null;
+}
+
+// ── Font wrapper to enforce Manrope & Poppins only ────────────
+function FontWrapper({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <FontLoader />
+      <div style={{ fontFamily: "'Manrope', 'Poppins', sans-serif" }}>
+        <style jsx global>{`
+          /* Force all text to use Manrope or Poppins, no other fonts */
+          * {
+            font-family: 'Manrope', 'Poppins', sans-serif !important;
+          }
+          h1, h2, h3, h4, .heading, [class*="font-serif"] {
+            font-family: 'Poppins', 'Manrope', sans-serif !important;
+          }
+          input, button, textarea, select {
+            font-family: 'Manrope', 'Poppins', sans-serif !important;
+          }
+        `}</style>
+        {children}
+      </div>
+    </>
+  );
+}
+
 // ── Main Component ─────────────────────────────────────────────
 export default function DoctorConsultation({
   email,
@@ -147,7 +149,7 @@ export default function DoctorConsultation({
         method:  "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          slot: selectedSlot.label, // Format: "9:30AM", "1:00PM", etc.
+          slot: selectedSlot.label,
         }),
       });
       const data = await res.json(); 
@@ -157,7 +159,6 @@ export default function DoctorConsultation({
         throw new Error(data.error || "Failed to create checkout.");
       }
       
-      // Redirect to Shopify checkout URL
       if (data.checkout_url) {
         window.location.href = data.checkout_url;
       } else {

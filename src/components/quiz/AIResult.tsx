@@ -195,9 +195,15 @@ function OrderSummary({ items }: { items: CheckoutItem[] }) {
   );
 }
 
-// ── Main ──────────────────────────────────────────────────────────────────
 export default function AIResult({ result, onRestart, email, answers, phone }: AIResultProps) {
-  const catalog: ShopifyProduct[] = (catalogData as DataJson).products;
+  // ── FIX: Normalize catalog to match ShopifyProduct type ──
+  const rawProducts = (catalogData as any).products;
+  const catalog: ShopifyProduct[] = rawProducts.map((p: any) => ({
+    ...p,
+    // Convert image object to string URL if needed
+    image: typeof p.image === 'string' ? p.image : p.image?.src || '',
+  }));
+
   const [showConsultation, setShowConsultation] = useState(false);
 
   const matched = result.recommendedProducts
