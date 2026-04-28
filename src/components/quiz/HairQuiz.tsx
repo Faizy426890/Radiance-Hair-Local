@@ -199,6 +199,19 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
 
   return (
     <div className="min-h-screen bg-[#fafaf8] flex flex-col items-center justify-center px-6 text-center max-w-md mx-auto">
+      {/* Back Button - Added at the top */}
+      <div className="w-full flex justify-start mb-6">
+        <button
+          onClick={onBack}
+          className="flex items-center gap-2 text-[#555550] hover:text-[#111111] transition-colors duration-200 group"
+        >
+          <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 group-hover:-translate-x-1 transition-transform duration-200">
+            <path d="M15 18l-6-6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span className="text-[15px] font-medium">Start New Analysis</span>
+        </button>
+      </div>
+
       <div className="w-20 h-20 rounded-full bg-[#fff8e6] flex items-center justify-center mb-8">
         <svg viewBox="0 0 40 40" fill="none" className="w-10 h-10">
           <circle cx="20" cy="20" r="16" stroke="#c9860a" strokeWidth="2.5" />

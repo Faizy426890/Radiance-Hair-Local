@@ -207,11 +207,11 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
   doc.setFontSize(16);
   doc.setFont("helvetica", "bold");
   setTxt(doc, C.forest);
-  doc.text("Radiance Hair Clinic", NX, 10);
+  doc.text("Radiance 360", NX, 10);
   doc.setFontSize(7.5);
   doc.setFont("helvetica", "normal");
   setTxt(doc, C.sage);
-  doc.text("Medical Hair Restoration & Trichology", NX, 15);
+  doc.text("Hair Analysis Insights", NX, 15);
 
   // Prescriber (right-aligned)
   doc.setFontSize(8.5);
