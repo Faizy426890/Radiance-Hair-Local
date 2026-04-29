@@ -25,7 +25,7 @@ interface ShopifyVariant {
 }
 interface ShopifyProduct { id: number; title: string; vendor: string; image: string; variants: ShopifyVariant[]; }
 interface DataJson { products: ShopifyProduct[]; }
-interface CheckoutItem { variant_id: number; price: string; productTitle: string; payMethod: "COD"; }
+interface CheckoutItem { variant_id: number; price: string; productTitle: string; payMethod: "COD" | "Prepaid"; }
 
 function tokenise(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9\s]/g, "").split(/\s+/).filter(Boolean);
@@ -87,8 +87,11 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 }
 
 // ── Product Card ──────────────────────────────────────────────────────────
-function ProductCard({ product, priority, onVariantChange }: {
-  product: ShopifyProduct; priority: string; onVariantChange: (id: number, price: string) => void;
+function ProductCard({ product, priority, selectedPaymentMethod, onVariantChange }: {
+  product: ShopifyProduct; 
+  priority: string; 
+  selectedPaymentMethod: "COD" | "Prepaid";
+  onVariantChange: (id: number, price: string, payMethod: "COD" | "Prepaid") => void;
 }) {
   const qOpts = Array.from(new Set(
     product.variants.filter(v => v.option1?.toLowerCase().includes("piece")).map(v => v.option1)
@@ -97,12 +100,16 @@ function ProductCard({ product, priority, onVariantChange }: {
   const defQty = isShampoo ? (product.variants[0]?.option1 ?? "") : (qOpts[0] ?? "1 Piece");
   const [qty, setQty] = useState(defQty);
 
-  const resolveV = (q: string) => {
-    if (isShampoo) return product.variants.find(v => v.option2 === "COD" || v.option1 === "COD") ?? product.variants[0];
-    return product.variants.find(v => v.option1 === q && (v.option3 === "COD" || v.option2 === "COD")) ?? product.variants[0];
+  const resolveV = (q: string, payMethod: "COD" | "Prepaid") => {
+    if (isShampoo) {
+      return product.variants.find(v => v.option2 === payMethod || v.option1 === payMethod) ?? product.variants[0];
+    }
+    return product.variants.find(v => 
+      v.option1 === q && (v.option3 === payMethod || v.option2 === payMethod)
+    ) ?? product.variants[0];
   };
 
-  const av = resolveV(qty);
+  const av = resolveV(qty, selectedPaymentMethod);
   const disc = av ? pct(av.price, av.compare_at_price) : null;
 
   return (
@@ -142,7 +149,11 @@ function ProductCard({ product, priority, onVariantChange }: {
           <div className="flex gap-1.5 flex-wrap">
             {qOpts.map(q => (
               <button key={q}
-                onClick={() => { setQty(q); const v = resolveV(q); if (v) onVariantChange(v.id, v.price); }}
+                onClick={() => { 
+                  setQty(q); 
+                  const v = resolveV(q, selectedPaymentMethod); 
+                  if (v) onVariantChange(v.id, v.price, selectedPaymentMethod); 
+                }}
                 className={`px-3 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
                   qty === q
                     ? "border-[#2D6A2D] bg-[#2D6A2D] text-white"
@@ -155,8 +166,12 @@ function ProductCard({ product, priority, onVariantChange }: {
         <div className="bg-[#E8F0E8] border border-[#c8dfc8] rounded-xl px-4 py-3">
           <div className="flex items-center justify-between">
             <div>
-              <span className="block text-[12px] font-bold text-[#2D6A2D]">Cash on Delivery</span>
-              <span className="block text-[10px] text-gray-600 mt-0.5">Pay when you receive</span>
+              <span className="block text-[12px] font-bold text-[#2D6A2D]">
+                {selectedPaymentMethod === "COD" ? "Cash on Delivery" : "Prepaid"}
+              </span>
+              <span className="block text-[10px] text-gray-600 mt-0.5">
+                {selectedPaymentMethod === "COD" ? "Pay when you receive" : "Pay now"}
+              </span>
             </div>
             <span className="text-[16px] font-black text-gray-900">{av && fmt(av.price)}</span>
           </div>
@@ -180,7 +195,7 @@ function OrderSummary({ items }: { items: CheckoutItem[] }) {
             <span className="text-[13px] text-gray-600 truncate">
               {item.productTitle}
               <span className="ml-1.5 text-[10px] font-medium text-[#2D6A2D] bg-[#E8F0E8] px-1.5 py-0.5 rounded-full">
-                COD
+                {item.payMethod}
               </span>
             </span>
             <span className="text-[13px] font-bold text-gray-900 ml-3 flex-shrink-0">{fmt(item.price)}</span>
@@ -196,33 +211,29 @@ function OrderSummary({ items }: { items: CheckoutItem[] }) {
 }
 
 export default function AIResult({ result, onRestart, email, answers, phone }: AIResultProps) {
-  // ── FIX: Normalize catalog to match ShopifyProduct type ──
   const rawProducts = (catalogData as any).products;
   const catalog: ShopifyProduct[] = rawProducts.map((p: any) => ({
     ...p,
-    // Convert image object to string URL if needed
     image: typeof p.image === 'string' ? p.image : p.image?.src || '',
   }));
 
   const [showConsultation, setShowConsultation] = useState(false);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<"COD" | "Prepaid">("Prepaid");
+  const [paymentError, setPaymentError] = useState("");
 
   const matched = result.recommendedProducts
     .map(p => ({ ai: p, shopify: findProduct(catalog, p.name) }))
     .filter(x => x.shopify !== undefined) as { ai: (typeof result.recommendedProducts)[number]; shopify: ShopifyProduct }[];
 
-  // Robust buildMap that always picks a valid COD variant (1 Piece preferred)
-  const buildMap = () => {
-    const m: Record<number, { variantId: number; price: string; payMethod: "COD" }> = {};
+  const buildMap = (payMethod: "COD" | "Prepaid") => {
+    const m: Record<number, { variantId: number; price: string; payMethod: "COD" | "Prepaid" }> = {};
     for (const { shopify } of matched) {
-      // 1) Try exact "1 Piece" + COD
       let variant = shopify.variants.find(
-        v => v.option1 === "1 Piece" && v.option3 === "COD"
+        v => v.option1 === "1 Piece" && (v.option3 === payMethod || v.option2 === payMethod)
       );
-      // 2) Fallback to any COD variant
       if (!variant) {
-        variant = shopify.variants.find(v => v.option3 === "COD");
+        variant = shopify.variants.find(v => v.option3 === payMethod || v.option2 === payMethod);
       }
-      // 3) Last resort: first variant
       if (!variant) {
         variant = shopify.variants[0];
       }
@@ -230,39 +241,38 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
         m[shopify.id] = {
           variantId: variant.id,
           price: variant.price,
-          payMethod: "COD"
+          payMethod
         };
-      } else {
-        console.error(`No variant found for product ${shopify.id}`);
       }
     }
     return m;
   };
 
-  const [vMap, setVMap] = useState(buildMap());
+  const [vMap, setVMap] = useState(buildMap(selectedPaymentMethod));
 
-  // Keep vMap in sync when `matched` changes (e.g., after async result load)
   useEffect(() => {
-    setVMap(buildMap());
-  }, [matched]);
+    setVMap(buildMap(selectedPaymentMethod));
+  }, [selectedPaymentMethod, matched]);
 
-  const handleVC = (pid: number, vid: number, price: string) => {
+  const handleVC = (pid: number, vid: number, price: string, payMethod: "COD" | "Prepaid") => {
+    if (payMethod !== selectedPaymentMethod) {
+      setPaymentError(`You can only select one payment method. Currently selected: ${selectedPaymentMethod}`);
+      return;
+    }
+    setPaymentError("");
     setVMap(prev => ({
       ...prev,
-      [pid]: { variantId: vid, price, payMethod: "COD" }
+      [pid]: { variantId: vid, price, payMethod }
     }));
   };
 
-  // Build checkout items with defensive fallback to ensure variant_id is never empty
   const checkoutItems: CheckoutItem[] = matched
     .map(({ shopify }) => {
       let s = vMap[shopify.id];
-      // If missing or invalid, fall back to a COD variant directly from product
       if (!s || !s.variantId) {
-        const fallbackVar = shopify.variants.find(v => v.option3 === "COD") ?? shopify.variants[0];
+        const fallbackVar = shopify.variants.find(v => v.option3 === selectedPaymentMethod || v.option2 === selectedPaymentMethod) ?? shopify.variants[0];
         if (fallbackVar) {
-          s = { variantId: fallbackVar.id, price: fallbackVar.price, payMethod: "COD" };
-          // Optionally update the map for consistency
+          s = { variantId: fallbackVar.id, price: fallbackVar.price, payMethod: selectedPaymentMethod };
           setVMap(prev => ({ ...prev, [shopify.id]: s }));
         }
       }
@@ -271,7 +281,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
         variant_id: s.variantId,
         price: s.price,
         productTitle: shopify.title,
-        payMethod: "COD"
+        payMethod: s.payMethod
       };
     })
     .filter(Boolean) as CheckoutItem[];
@@ -444,6 +454,74 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
           </div>
         )}
 
+        {/* ── PAYMENT METHOD SELECTOR ──────────────────────────────────── */}
+        {matched.length > 0 && (
+          <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm">
+            <div className="flex items-center gap-2 mb-4">
+              <div className="h-[2px] w-8 rounded bg-gray-900" />
+              <p className="text-[11px] font-bold tracking-[0.2em] uppercase text-gray-900">Select Payment Method</p>
+            </div>
+            <div className="flex gap-4">
+              <button
+                onClick={() => {
+                  setSelectedPaymentMethod("Prepaid");
+                  setPaymentError("");
+                }}
+                className={`flex-1 px-6 py-4 rounded-xl border-2 transition-all ${
+                  selectedPaymentMethod === "Prepaid"
+                    ? "border-[#2D6A2D] bg-[#E8F0E8]"
+                    : "border-gray-200 hover:border-gray-300"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-left">
+                    <p className="text-[14px] font-bold text-gray-900">Prepaid</p>
+                    <p className="text-[11px] text-gray-600 mt-0.5">Pay now and save</p>
+                  </div>
+                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                    selectedPaymentMethod === "Prepaid" ? "border-[#2D6A2D] bg-[#2D6A2D]" : "border-gray-300"
+                  }`}>
+                    {selectedPaymentMethod === "Prepaid" && (
+                      <div className="w-2 h-2 rounded-full bg-white" />
+                    )}
+                  </div>
+                </div>
+              </button>
+              
+              <button
+                onClick={() => {
+                  setSelectedPaymentMethod("COD");
+                  setPaymentError("");
+                }}
+                className={`flex-1 px-6 py-4 rounded-xl border-2 transition-all ${
+                  selectedPaymentMethod === "COD"
+                    ? "border-[#2D6A2D] bg-[#E8F0E8]"
+                    : "border-gray-200 hover:border-gray-300"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-left">
+                    <p className="text-[14px] font-bold text-gray-900">Cash on Delivery</p>
+                    <p className="text-[11px] text-gray-600 mt-0.5">Pay when you receive</p>
+                  </div>
+                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                    selectedPaymentMethod === "COD" ? "border-[#2D6A2D] bg-[#2D6A2D]" : "border-gray-300"
+                  }`}>
+                    {selectedPaymentMethod === "COD" && (
+                      <div className="w-2 h-2 rounded-full bg-white" />
+                    )}
+                  </div>
+                </div>
+              </button>
+            </div>
+            {paymentError && (
+              <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-xl">
+                <p className="text-[13px] text-red-700 font-medium">{paymentError}</p>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ── PRODUCTS ──────────────────────────────────────── */}
         {matched.length > 0 && (
           <div>
@@ -471,8 +549,13 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
 
             <div className="grid gap-4 md:grid-cols-2">
               {matched.map(({ ai, shopify }) => (
-                <ProductCard key={shopify.id} product={shopify} priority={ai.priority}
-                  onVariantChange={(vid, price) => handleVC(shopify.id, vid, price)} />
+                <ProductCard 
+                  key={shopify.id} 
+                  product={shopify} 
+                  priority={ai.priority}
+                  selectedPaymentMethod={selectedPaymentMethod}
+                  onVariantChange={(vid, price, payMethod) => handleVC(shopify.id, vid, price, payMethod)} 
+                />
               ))}
             </div>
           </div>

@@ -190,17 +190,29 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
   doc.rect(0, 0, PW, 3, "F");
 
   // ── HEADER ────────────────────────────────────────────────────────────────
-  // Logo circle
-  const LCX = ML + 7, LCY = 12;
-  setFill(doc, C.forest);
-  doc.circle(LCX, LCY, 7, "F");
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  setTxt(doc, C.white);
-  doc.text("R", LCX, LCY + 1, { align: "center" });
-  doc.setFontSize(4);
-  doc.setFont("helvetica", "normal");
-  doc.text("RADIANCE", LCX, LCY + 5, { align: "center" });
+  // Logo image
+  const logoUrl = "https://res.cloudinary.com/daxjhteb5/image/upload/v1776787762/radiance360.png";
+  const logoWidth = 14;
+  const logoHeight = 14;
+  const logoX = ML;
+  const logoY = 6;
+  
+  try {
+    doc.addImage(logoUrl, 'PNG', logoX, logoY, logoWidth, logoHeight, undefined, 'FAST');
+  } catch (error) {
+    console.error("Failed to load logo image:", error);
+    // Fallback to original circle design
+    const LCX = ML + 7, LCY = 12;
+    setFill(doc, C.forest);
+    doc.circle(LCX, LCY, 7, "F");
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "bold");
+    setTxt(doc, C.white);
+    doc.text("R", LCX, LCY + 1, { align: "center" });
+    doc.setFontSize(4);
+    doc.setFont("helvetica", "normal");
+    doc.text("RADIANCE", LCX, LCY + 5, { align: "center" });
+  }
 
   // Clinic name
   const NX = ML + 17;
@@ -221,12 +233,15 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
   doc.setFontSize(7);
   doc.setFont("helvetica", "normal");
   setTxt(doc, C.softGray);
-  doc.text("Trichologist & Hair Restoration Specialist", MR, 15, { align: "right" });
+  doc.text("Trichologist & Hair Restoration Specialist", MR, 14, { align: "right" });
+  doc.setFontSize(6.5);
+  setTxt(doc, C.softGray);
+  doc.text("danialsagittarius@gmail.com", MR, 18, { align: "right" });
 
   // Date badge
   const dateStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
   const DBW = 34, DBH = 5.5;
-  const DBX = MR - DBW, DBY = 18;
+  const DBX = MR - DBW, DBY = 21;
   rrect(doc, DBX, DBY, DBW, DBH, C.warmGray, null, 1.5);
   doc.setFontSize(6.5);
   doc.setFont("helvetica", "normal");
@@ -236,26 +251,26 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
   // Divider
   setDraw(doc, C.forest);
   doc.setLineWidth(1);
-  doc.line(ML, 26, MR, 26);
+  doc.line(ML, 29, MR, 29);
   setDraw(doc, C.mint);
   doc.setLineWidth(0.3);
-  doc.line(ML, 27.2, MR, 27.2);
+  doc.line(ML, 30.2, MR, 30.2);
 
   // Prescription micro-label
   doc.setFontSize(7);
   doc.setFont("helvetica", "bold");
   setTxt(doc, C.sage);
-  doc.text("MEDICAL PRESCRIPTION", ML, 31);
+  doc.text("MEDICAL PRESCRIPTION", ML, 34);
 
   // Faint Rx watermark
   doc.setFontSize(18);
   doc.setFont("helvetica", "bolditalic");
   doc.setTextColor(27, 67, 50);
   doc.setGState(new (doc as any).GState({ opacity: 0.06 }));
-  doc.text("℞", MR, 31, { align: "right" });
+  doc.text("℞", MR, 34, { align: "right" });
   doc.setGState(new (doc as any).GState({ opacity: 1 }));
 
-  let y = 36; // cursor — increases downward
+  let y = 39; // cursor — increases downward
 
   // ── PATIENT STRIP ─────────────────────────────────────────────────────────
   const PSH = 11;
@@ -630,77 +645,76 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
   y += PROG_H + 3.5;
 
   // ── FOOTER ────────────────────────────────────────────────────────────────
-// ── FOOTER ────────────────────────────────────────────────────────────────
-setDraw(doc, C.warmGray);
-doc.setLineWidth(0.4);
-doc.line(ML, y, MR, y);
-y += 2.5;
+  setDraw(doc, C.warmGray);
+  doc.setLineWidth(0.4);
+  doc.line(ML, y, MR, y);
+  y += 2.5;
 
-// Signature section
-const signatureUrl = "https://res.cloudinary.com/daxjhteb5/image/upload/v1777387762/WhatsApp_Image_2026-04-28_at_19.46.29-removebg-preview_lv9p29.png";
+  // Signature section
+  const signatureUrl = "https://res.cloudinary.com/daxjhteb5/image/upload/v1777387762/WhatsApp_Image_2026-04-28_at_19.46.29-removebg-preview_lv9p29.png";
 
-// Add signature image with better error handling
-const addSignature = () => {
-  try {
-    // Signature dimensions
-    const sigWidth = 40;
-    const sigHeight = 10;
-    
-    // Add the signature image
-    doc.addImage(
-      signatureUrl, 
-      'PNG', 
-      ML,           // x position
-      y,            // y position
-      sigWidth,     // width
-      sigHeight,    // height
-      undefined,    // alias
-      'FAST'        // compression
-    );
-    
-    // Signature line under the image
-    setDraw(doc, C.sage);
-    doc.setLineWidth(0.4);
-    doc.line(ML, y + sigHeight + 0.5, ML + sigWidth, y + sigHeight + 0.5);
-    
-    // Label below signature line
-    doc.setFontSize(6);
-    doc.setFont("helvetica", "normal");
-    setTxt(doc, C.softGray);
-    doc.text("Prescriber's Signature", ML, y + sigHeight + 3.5);
-    
-    return sigHeight + 4;
-  } catch (error) {
-    console.error("Failed to load signature image:", error);
-    
-    // Fallback: just show a line without image
-    setDraw(doc, C.sage);
-    doc.setLineWidth(0.4);
-    doc.line(ML, y + 5, ML + 40, y + 5);
-    
-    doc.setFontSize(6);
-    doc.setFont("helvetica", "normal");
-    setTxt(doc, C.softGray);
-    doc.text("Prescriber's Signature", ML, y + 8.5);
-    
-    return 9;
-  }
-};
+  // Add signature image with better error handling
+  const addSignature = () => {
+    try {
+      // Signature dimensions
+      const sigWidth = 40;
+      const sigHeight = 10;
+      
+      // Add the signature image
+      doc.addImage(
+        signatureUrl, 
+        'PNG', 
+        ML,           // x position
+        y,            // y position
+        sigWidth,     // width
+        sigHeight,    // height
+        undefined,    // alias
+        'FAST'        // compression
+      );
+      
+      // Signature line under the image
+      setDraw(doc, C.sage);
+      doc.setLineWidth(0.4);
+      doc.line(ML, y + sigHeight + 0.5, ML + sigWidth, y + sigHeight + 0.5);
+      
+      // Label below signature line
+      doc.setFontSize(6);
+      doc.setFont("helvetica", "normal");
+      setTxt(doc, C.softGray);
+      doc.text("Prescriber's Signature", ML, y + sigHeight + 3.5);
+      
+      return sigHeight + 4;
+    } catch (error) {
+      console.error("Failed to load signature image:", error);
+      
+      // Fallback: just show a line without image
+      setDraw(doc, C.sage);
+      doc.setLineWidth(0.4);
+      doc.line(ML, y + 5, ML + 40, y + 5);
+      
+      doc.setFontSize(6);
+      doc.setFont("helvetica", "normal");
+      setTxt(doc, C.softGray);
+      doc.text("Prescriber's Signature", ML, y + 8.5);
+      
+      return 9;
+    }
+  };
 
-const sigHeight = addSignature();
-y += sigHeight;
+  const sigHeight = addSignature();
+  y += sigHeight;
 
-// Footer text centered
-const footer = "Valid 12 months from issue  •  For professional use only  •  Not a substitute for in-person clinical evaluation";
-doc.setFontSize(5.5);
-setTxt(doc, C.softGray);
-doc.text(footer, PW / 2, y + 1.5, { align: "center" });
+  // Footer text centered
+  const footer = "Installation · Valid 12 weeks from issue · For medical use only · Not a substitute for in-person clinical evaluation";
+  doc.setFontSize(5.5);
+  setTxt(doc, C.softGray);
+  doc.text(footer, PW / 2, y + 1.5, { align: "center" });
 
-// Clinic name right-aligned
-doc.setFontSize(6.5);
-doc.setFont("helvetica", "bold");
-setTxt(doc, C.forest);
-doc.text("Radiance 360", MR, y + 1.5, { align: "right" });
+  // Clinic name right-aligned
+  doc.setFontSize(6.5);
+  doc.setFont("helvetica", "bold");
+  setTxt(doc, C.forest);
+  doc.text("Radiance 360", MR, y + 1.5, { align: "right" });
 
   return Buffer.from(doc.output("arraybuffer"));
 }
