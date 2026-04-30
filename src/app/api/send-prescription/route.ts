@@ -165,6 +165,27 @@ function sectionLabel(doc: jsPDF, text: string, x: number, y: number, maxX: numb
   doc.line(x + tw + 2, y - 1, maxX, y - 1);
 }
 
+async function loadImageAsBase64(url: string): Promise<string> {
+  const res = await fetch(url);
+
+  if (!res.ok) {
+    throw new Error(`Image fetch failed: ${res.status}`);
+  }
+
+  const contentType = res.headers.get("content-type");
+
+  if (!contentType || !contentType.startsWith("image")) {
+    const text = await res.text();
+    console.error("Invalid image response:", text.slice(0, 200));
+    throw new Error("URL did not return an image");
+  }
+
+  const arrayBuffer = await res.arrayBuffer();
+  const base64 = Buffer.from(arrayBuffer).toString("base64");
+
+  return `data:${contentType};base64,${base64}`;
+}
+
 // ═════════════════════════════════════════════════════════════════════════════
 // MAIN GENERATOR
 // ═════════════════════════════════════════════════════════════════════════════
@@ -191,17 +212,18 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
 
   // ── HEADER ────────────────────────────────────────────────────────────────
   // Logo image
-  const logoUrl = "https://res.cloudinary.com/daxjhteb5/image/upload/v1776787762/radiance360.png";
-  const logoWidth = 14;
-  const logoHeight = 14;
-  const logoX = ML;
-  const logoY = 6;
+  const logoUrl = "https://res.cloudinary.com/daxjhteb5/image/upload/v1776740481/logomark_ycue4d.png";
+  const sign = "https://res.cloudinary.com/dlasb4krd/image/upload/v1777512638/c6sqcqgixopcrrsgnxew.png"
+
+  const logoBase64 = await loadImageAsBase64(logoUrl);
+  
   
   try {
-    doc.addImage(logoUrl, 'PNG', logoX, logoY, logoWidth, logoHeight, undefined, 'FAST');
+    doc.addImage(logoBase64, "PNG", 18, 5, 10, 10);
+    
+    
   } catch (error) {
     console.error("Failed to load logo image:", error);
-    // Fallback to original circle design
     const LCX = ML + 7, LCY = 12;
     setFill(doc, C.forest);
     doc.circle(LCX, LCY, 7, "F");
@@ -213,6 +235,21 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
     doc.setFont("helvetica", "normal");
     doc.text("RADIANCE", LCX, LCY + 5, { align: "center" });
   }
+
+
+
+let logoBase64sign;
+try {
+  logoBase64sign = await loadImageAsBase64(sign);
+} catch (err) {
+  console.error("Signature failed:", err);
+}
+
+if (logoBase64sign) {
+  doc.addImage(logoBase64sign, "PNG", 18, 180, 30, 30);
+} else {
+  console.log("Skipping signature image");
+}
 
   // Clinic name
   const NX = ML + 17;
@@ -649,61 +686,7 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
   doc.setLineWidth(0.4);
   doc.line(ML, y, MR, y);
   y += 2.5;
-
-  // Signature section
-  const signatureUrl = "https://res.cloudinary.com/daxjhteb5/image/upload/v1777387762/WhatsApp_Image_2026-04-28_at_19.46.29-removebg-preview_lv9p29.png";
-
-  // Add signature image with better error handling
-  const addSignature = () => {
-    try {
-      // Signature dimensions
-      const sigWidth = 40;
-      const sigHeight = 10;
-      
-      // Add the signature image
-      doc.addImage(
-        signatureUrl, 
-        'PNG', 
-        ML,           // x position
-        y,            // y position
-        sigWidth,     // width
-        sigHeight,    // height
-        undefined,    // alias
-        'FAST'        // compression
-      );
-      
-      // Signature line under the image
-      setDraw(doc, C.sage);
-      doc.setLineWidth(0.4);
-      doc.line(ML, y + sigHeight + 0.5, ML + sigWidth, y + sigHeight + 0.5);
-      
-      // Label below signature line
-      doc.setFontSize(6);
-      doc.setFont("helvetica", "normal");
-      setTxt(doc, C.softGray);
-      doc.text("Prescriber's Signature", ML, y + sigHeight + 3.5);
-      
-      return sigHeight + 4;
-    } catch (error) {
-      console.error("Failed to load signature image:", error);
-      
-      // Fallback: just show a line without image
-      setDraw(doc, C.sage);
-      doc.setLineWidth(0.4);
-      doc.line(ML, y + 5, ML + 40, y + 5);
-      
-      doc.setFontSize(6);
-      doc.setFont("helvetica", "normal");
-      setTxt(doc, C.softGray);
-      doc.text("Prescriber's Signature", ML, y + 8.5);
-      
-      return 9;
-    }
-  };
-
-  const sigHeight = addSignature();
-  y += sigHeight;
-
+ 
   // Footer text centered
   const footer = "Installation · Valid 12 weeks from issue · For medical use only · Not a substitute for in-person clinical evaluation";
   doc.setFontSize(5.5);
@@ -794,29 +777,29 @@ export async function POST(req: NextRequest) {
 
     // Step 1: Generate Shopify checkout link
     let checkoutUrl = "";
-    try {
-      const checkoutRes = await fetch(
-        `${process.env.PRODUCTION_URL}/api/shopify/multi-checkout/`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            items: checkoutItems.map((i: any) => ({
-              variant_id: String(i.variant_id),
-              quantity: 1,
-            })),
-          }),
-        }
-      );
-      const checkoutData = await checkoutRes.json();
-      if (!checkoutRes.ok || !checkoutData.checkout_url) {
-        throw new Error(checkoutData.error ?? "Could not generate checkout link.");
-      }
-      checkoutUrl = checkoutData.checkout_url;
-    } catch (err) {
-      console.error("Checkout generation error:", err);
-      return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
-    }
+    // try {
+    //   const checkoutRes = await fetch(
+    //     `${process.env.PRODUCTION_URL}/api/shopify/multi-checkout/`,
+    //     {
+    //       method: "POST",
+    //       headers: { "Content-Type": "application/json" },
+    //       body: JSON.stringify({
+    //         items: checkoutItems.map((i: any) => ({
+    //           variant_id: String(i.variant_id),
+    //           quantity: 1,
+    //         })),
+    //       }),
+    //     }
+    //   );
+    //   const checkoutData = await checkoutRes.json();
+    //   if (!checkoutRes.ok || !checkoutData.checkout_url) {
+    //     throw new Error(checkoutData.error ?? "Could not generate checkout link.");
+    //   }
+    //   checkoutUrl = checkoutData.checkout_url;
+    // } catch (err) {
+    //   console.error("Checkout generation error:", err);
+    //   return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
+    // }
 
     const pdfBuffer = await generatePrescriptionPDF(result, answers);
 
