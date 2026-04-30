@@ -163,7 +163,7 @@ function sectionLabel(doc: jsPDF, text: string, x: number, y: number, maxX: numb
   setDraw(doc, C.warmGray);
   doc.setLineWidth(0.4);
   doc.line(x + tw + 2, y - 1, maxX, y - 1);
-}
+} 
 
 async function loadImageAsBase64(url: string): Promise<string> {
   const res = await fetch(url);
@@ -217,11 +217,16 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
 
   const logoBase64 = await loadImageAsBase64(logoUrl);
   
+  // Load signature image (will be placed at the end)
+  let logoBase64sign;
+  try {
+    logoBase64sign = await loadImageAsBase64(sign);
+  } catch (err) {
+    console.error("Signature failed:", err);
+  }
   
   try {
     doc.addImage(logoBase64, "PNG", 18, 5, 10, 10);
-    
-    
   } catch (error) {
     console.error("Failed to load logo image:", error);
     const LCX = ML + 7, LCY = 12;
@@ -235,21 +240,6 @@ async function generatePrescriptionPDF(result: AnalysisResult, answers: any): Pr
     doc.setFont("helvetica", "normal");
     doc.text("RADIANCE", LCX, LCY + 5, { align: "center" });
   }
-
-
-
-let logoBase64sign;
-try {
-  logoBase64sign = await loadImageAsBase64(sign);
-} catch (err) {
-  console.error("Signature failed:", err);
-}
-
-if (logoBase64sign) {
-  doc.addImage(logoBase64sign, "PNG", 18, 180, 30, 30);
-} else {
-  console.log("Skipping signature image");
-}
 
   // Clinic name
   const NX = ML + 17;
@@ -681,23 +671,75 @@ if (logoBase64sign) {
 
   y += PROG_H + 3.5;
 
+  // ── SIGNATURE SECTION (BEFORE FOOTER) ─────────────────────────────────────
+  // Reserve space for signature at bottom - calculate from page bottom
+  const SIGNATURE_HEIGHT = 35; // Height needed for signature
+  const FOOTER_HEIGHT = 10;    // Space for footer
+  const SIGNATURE_Y = PH - FOOTER_HEIGHT - SIGNATURE_HEIGHT;
+  
+  // Add signature if it loaded successfully and there's space
+  if (logoBase64sign) {
+    // If current content is approaching signature area, add new page
+    if (y > SIGNATURE_Y - 5) {
+      doc.addPage();
+      // Redraw background on new page
+      setFill(doc, C.ivory);
+      doc.rect(0, 0, PW, PH, "F");
+      setFill(doc, C.forest);
+      doc.rect(0, 0, 4, PH, "F");
+      setFill(doc, C.forest);
+      doc.rect(0, 0, PW, 3, "F");
+      y = 20; // Reset y position for new page
+    }
+    
+    // Position signature at bottom of current page
+    const signatureY = Math.max(y + 5, SIGNATURE_Y);
+    
+    // Add signature label
+    doc.setFontSize(6);
+    doc.setFont("helvetica", "bold");
+    setTxt(doc, C.sage);
+    doc.text("PRESCRIBER SIGNATURE", ML, signatureY);
+    
+    // Add signature image
+    try {
+      doc.addImage(logoBase64sign, "PNG", ML, signatureY + 2, 30, 25);
+    } catch (err) {
+      console.error("Failed to add signature image:", err);
+    }
+    
+    // Add prescriber name below signature
+    doc.setFontSize(7);
+    doc.setFont("helvetica", "bold");
+    setTxt(doc, C.charcoal);
+    doc.text(PRESCRIBER.name, ML, signatureY + 28);
+    doc.setFontSize(6);
+    doc.setFont("helvetica", "normal");
+    setTxt(doc, C.softGray);
+    doc.text("Trichologist & Hair Restoration Specialist", ML, signatureY + 32);
+    
+    y = signatureY + SIGNATURE_HEIGHT;
+  }
+
   // ── FOOTER ────────────────────────────────────────────────────────────────
+  // Position footer at absolute bottom
+  const footerY = PH - 8;
+  
   setDraw(doc, C.warmGray);
   doc.setLineWidth(0.4);
-  doc.line(ML, y, MR, y);
-  y += 2.5;
+  doc.line(ML, footerY, MR, footerY);
  
   // Footer text centered
   const footer = "Installation · Valid 12 weeks from issue · For medical use only · Not a substitute for in-person clinical evaluation";
   doc.setFontSize(5.5);
   setTxt(doc, C.softGray);
-  doc.text(footer, PW / 2, y + 1.5, { align: "center" });
+  doc.text(footer, PW / 2, footerY + 3, { align: "center" });
 
   // Clinic name right-aligned
   doc.setFontSize(6.5);
   doc.setFont("helvetica", "bold");
   setTxt(doc, C.forest);
-  doc.text("Radiance 360", MR, y + 1.5, { align: "right" });
+  doc.text("Radiance 360", MR, footerY + 3, { align: "right" });
 
   return Buffer.from(doc.output("arraybuffer"));
 }
