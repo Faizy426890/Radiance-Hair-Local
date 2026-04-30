@@ -777,29 +777,29 @@ export async function POST(req: NextRequest) {
 
     // Step 1: Generate Shopify checkout link
     let checkoutUrl = "";
-    // try {
-    //   const checkoutRes = await fetch(
-    //     `${process.env.PRODUCTION_URL}/api/shopify/multi-checkout/`,
-    //     {
-    //       method: "POST",
-    //       headers: { "Content-Type": "application/json" },
-    //       body: JSON.stringify({
-    //         items: checkoutItems.map((i: any) => ({
-    //           variant_id: String(i.variant_id),
-    //           quantity: 1,
-    //         })),
-    //       }),
-    //     }
-    //   );
-    //   const checkoutData = await checkoutRes.json();
-    //   if (!checkoutRes.ok || !checkoutData.checkout_url) {
-    //     throw new Error(checkoutData.error ?? "Could not generate checkout link.");
-    //   }
-    //   checkoutUrl = checkoutData.checkout_url;
-    // } catch (err) {
-    //   console.error("Checkout generation error:", err);
-    //   return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
-    // }
+    try {
+      const checkoutRes = await fetch(
+        `${process.env.PRODUCTION_URL}/api/shopify/multi-checkout/`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: checkoutItems.map((i: any) => ({
+              variant_id: String(i.variant_id),
+              quantity: 1,
+            })),
+          }),
+        }
+      );
+      const checkoutData = await checkoutRes.json();
+      if (!checkoutRes.ok || !checkoutData.checkout_url) {
+        throw new Error(checkoutData.error ?? "Could not generate checkout link.");
+      }
+      checkoutUrl = checkoutData.checkout_url;
+    } catch (err) {
+      console.error("Checkout generation error:", err);
+      return NextResponse.json({ error: "Failed to generate checkout link" }, { status: 502 });
+    }
 
     const pdfBuffer = await generatePrescriptionPDF(result, answers);
 
