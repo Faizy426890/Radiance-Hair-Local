@@ -1,37 +1,48 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
-// ❌ Remove next/font imports
-// import { Manrope, Poppins } from "next/font/google";
 import { QUIZ_STEPS, NORWOOD_STAGES } from "@/data/quizSteps";
 import type { Answers, SelectOption, AnalysisResult } from "@/types/quiz";
 
-import ProgressBar from "./ProgressBar";
-import QuizHeader from "./QuizHeader";
+import ProgressBar  from "./ProgressBar";
+import QuizHeader   from "./QuizHeader";
 import OptionButton from "./OptionButton";
-import StageCard from "./StageCard";
-import NavButtons from "./NavButtons";
-import Disclaimer from "./Disclaimer";
-import AIResult from "./AIResult";
+import StageCard    from "./StageCard";
+import NavButtons   from "./NavButtons";
+import Disclaimer   from "./Disclaimer";
+import AIResult     from "./AIResult";
+import ScannerStep  from "../scanner/Scannerpage";
 
-// ── Constants (unchanged) ─────────────────────────────────────
-const COOLDOWN_DAYS = 90;
+// ── Constants ─────────────────────────────────────────────────────────────────
+const COOLDOWN_DAYS   = 90;
 const CONTACT_STEP_ID = "contact";
-const LOGO_URL = "https://res.cloudinary.com/daxjhteb5/image/upload/v1776740481/logomark_ycue4d.png";
+const SCANNER_STEP_ID = "scanner";
+const LOGO_URL        = "https://res.cloudinary.com/daxjhteb5/image/upload/v1776740481/logomark_ycue4d.png";
 
 const CONTACT_STEP = {
-  id: CONTACT_STEP_ID,
-  title: "Let's get started",
-  sub: "Enter your details to receive your personalised hair plan.",
-  type: "text2" as const,
+  id:     CONTACT_STEP_ID,
+  title:  "Let's get started",
+  sub:    "Enter your details to receive your personalised hair plan.",
+  type:   "text2" as const,
   fields: ["Email Address", "Phone Number"],
-  keys: ["email", "phone"],
+  keys:   ["email", "phone"],
 };
 
-const ALL_STEPS = [CONTACT_STEP, ...QUIZ_STEPS];
+/**
+ * Scanner step — injected between contact and quiz questions.
+ * type "scanner" is handled as a special render branch below.
+ */
+const SCANNER_STEP = {
+  id:    SCANNER_STEP_ID,
+  title: "Scalp Analysis",
+  sub:   "Let's take a closer look at your scalp to personalise your plan.",
+  type:  "scanner" as const,
+};
+
+const ALL_STEPS   = [CONTACT_STEP, SCANNER_STEP, ...QUIZ_STEPS];
 const TOTAL_STEPS = ALL_STEPS.length;
 
-// ── Helper functions (unchanged) ──────────────────────────────
+// ── Helper functions ──────────────────────────────────────────────────────────
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
@@ -60,39 +71,39 @@ function isStepComplete(
       return isValidEmail(contactInfo.email) && isValidPhone(contactInfo.phone);
     }
     return !!(
-      step.keys &&
-      answers[step.keys[0]] &&
-      String(answers[step.keys[0]]).trim() &&
-      answers[step.keys[1]] &&
-      String(answers[step.keys[1]]).trim()
+      (step as any).keys &&
+      answers[(step as any).keys[0]] &&
+      String(answers[(step as any).keys[0]]).trim() &&
+      answers[(step as any).keys[1]] &&
+      String(answers[(step as any).keys[1]]).trim()
     );
   }
-  if (step.type === "stages") return answers[step.key!] !== undefined;
+  // Scanner step is "complete" when the scan finishes — handled by onComplete callback
+  if (step.type === "scanner") return true;
+  if (step.type === "stages") return answers[(step as any).key!] !== undefined;
   if (step.type === "multi") {
-    const v = answers[step.key!];
+    const v = answers[(step as any).key!];
     return Array.isArray(v) && v.length > 0;
   }
-  return !!answers[step.key!];
+  return !!(step as any).key && !!answers[(step as any).key!];
 }
 
 function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60_000);
+  const diff  = Date.now() - new Date(dateStr).getTime();
+  const mins  = Math.floor(diff / 60_000);
   const hours = Math.floor(diff / 3_600_000);
-  const days = Math.floor(diff / 86_400_000);
-  if (days >= 1) return `${days} day${days !== 1 ? "s" : ""} ago`;
+  const days  = Math.floor(diff / 86_400_000);
+  if (days  >= 1) return `${days} day${days !== 1 ? "s" : ""} ago`;
   if (hours >= 1) return `${hours} hour${hours !== 1 ? "s" : ""} ago`;
   return `${Math.max(1, mins)} minute${mins !== 1 ? "s" : ""} ago`;
 }
 
 function daysRemaining(dateStr: string): number {
-  const elapsed = Math.floor(
-    (Date.now() - new Date(dateStr).getTime()) / 86_400_000
-  );
+  const elapsed = Math.floor((Date.now() - new Date(dateStr).getTime()) / 86_400_000);
   return Math.max(0, COOLDOWN_DAYS - elapsed);
 }
 
-// ── Sub-components (unchanged except font wrapper) ────────────
+// ── Sub-components ────────────────────────────────────────────────────────────
 function FieldError({ message }: { message: string }) {
   return (
     <p className="text-[13px] text-red-500 px-2 flex items-center gap-1 mt-1">
@@ -137,7 +148,8 @@ function LoadingScreen() {
       <p className="text-[15px] text-[#888880] mb-8">{messages[idx]}</p>
       <div className="flex gap-2">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="w-2 h-2 rounded-full bg-[#3a6b2c] animate-bounce" style={{ animationDelay: `${i * 0.18}s` }} />
+          <div key={i} className="w-2 h-2 rounded-full bg-[#3a6b2c] animate-bounce"
+            style={{ animationDelay: `${i * 0.18}s` }} />
         ))}
       </div>
     </div>
@@ -149,12 +161,14 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
     <div className="min-h-screen bg-[#fafaf8] flex flex-col items-center justify-center px-6 text-center max-w-md mx-auto">
       <div className="w-16 h-16 rounded-full bg-[#fdecea] flex items-center justify-center mb-6">
         <svg viewBox="0 0 24 24" fill="none" className="w-8 h-8">
-          <path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke="#c0392b" strokeWidth="2" strokeLinecap="round" />
+          <path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
+            stroke="#c0392b" strokeWidth="2" strokeLinecap="round" />
         </svg>
       </div>
       <h2 className="text-2xl font-semibold text-[#111111] mb-3">Something went wrong</h2>
       <p className="text-[14px] text-[#888880] mb-8 leading-relaxed">{message}</p>
-      <button onClick={onRetry} className="bg-[#111111] text-white font-semibold text-[16px] px-8 py-4 rounded-2xl hover:bg-[#222] transition-colors">
+      <button onClick={onRetry}
+        className="bg-[#111111] text-white font-semibold text-[16px] px-8 py-4 rounded-2xl hover:bg-[#222] transition-colors">
         Try Again
       </button>
     </div>
@@ -162,38 +176,23 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
 }
 
 function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () => void }) {
-  const ago = timeAgo(createdAt);
+  const ago       = timeAgo(createdAt);
   const remaining = daysRemaining(createdAt);
-
   const [uploadState, setUploadState] = useState<"idle" | "uploading" | "error">("idle");
   const [uploadError, setUploadError] = useState("");
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.type !== "application/pdf") {
-      setUploadError("Please upload a valid PDF file.");
-      return;
-    }
-
+    if (file.type !== "application/pdf") { setUploadError("Please upload a valid PDF file."); return; }
     setUploadState("uploading");
     setUploadError("");
-
     try {
       const formData = new FormData();
       formData.append("pdf", file);
-
-      const res = await fetch("https://api.radiance360.shop/api/lookup-prescription/", {
-        method: "POST",
-        body: formData,
-      });
-
+      const res  = await fetch("https://api.radiance360.shop/api/lookup-prescription/", { method: "POST", body: formData });
       const data = await res.json();
-
-      if (!res.ok || !data.checkout_link) {
-        throw new Error(data.detail || "Could not find your prescription. Please try again.");
-      }
-
+      if (!res.ok || !data.checkout_link) throw new Error(data.detail || "Could not find your prescription. Please try again.");
       window.location.href = data.checkout_link;
     } catch (err: unknown) {
       setUploadError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
@@ -204,17 +203,14 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
   return (
     <div className="min-h-screen bg-[#fafaf8] flex flex-col items-center justify-center px-6 text-center max-w-md mx-auto">
       <div className="w-full flex justify-start mb-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-[#555550] hover:text-[#111111] transition-colors duration-200 group"
-        >
+        <button onClick={onBack}
+          className="flex items-center gap-2 text-[#555550] hover:text-[#111111] transition-colors duration-200 group">
           <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 group-hover:-translate-x-1 transition-transform duration-200">
             <path d="M15 18l-6-6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span className="text-[15px] font-medium">Start New Analysis</span>
         </button>
       </div>
-
       <div className="w-20 h-20 rounded-full bg-[#fff8e6] flex items-center justify-center mb-8">
         <svg viewBox="0 0 40 40" fill="none" className="w-10 h-10">
           <circle cx="20" cy="20" r="16" stroke="#c9860a" strokeWidth="2.5" />
@@ -237,34 +233,19 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
           — your {COOLDOWN_DAYS}-day treatment dose started {ago}.
         </p>
       </div>
-
       <div className="w-full max-w-sm">
         <p className="text-[14px] text-[#555550] mb-4 leading-relaxed">
           Already have a prescription? Upload it to get the best products matched to your diagnosis.
         </p>
-
-        <input
-          type="file"
-          accept="application/pdf"
-          id="prescription-upload"
-          className="hidden"
-          onChange={handleFileChange}
-          disabled={uploadState === "uploading"}
-        />
-
-        <label
-          htmlFor="prescription-upload"
+        <input type="file" accept="application/pdf" id="prescription-upload" className="hidden"
+          onChange={handleFileChange} disabled={uploadState === "uploading"} />
+        <label htmlFor="prescription-upload"
           className={`w-full flex items-center justify-center gap-3 py-5 px-6 rounded-2xl border-2 font-semibold text-[16px] cursor-pointer transition-all duration-200
             ${uploadState === "uploading"
               ? "bg-[#f0f0ed] border-[#d5d5cf] text-[#aaaaaa] cursor-not-allowed"
-              : "bg-[#111111] border-[#111111] text-white hover:bg-[#222] active:scale-[0.99]"
-            }`}
-        >
+              : "bg-[#111111] border-[#111111] text-white hover:bg-[#222] active:scale-[0.99]"}`}>
           {uploadState === "uploading" ? (
-            <>
-              <div className="w-5 h-5 border-2 border-[#aaaaaa] border-t-transparent rounded-full animate-spin" />
-              Uploading…
-            </>
+            <><div className="w-5 h-5 border-2 border-[#aaaaaa] border-t-transparent rounded-full animate-spin" />Uploading…</>
           ) : (
             <>
               <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 flex-shrink-0">
@@ -275,48 +256,35 @@ function BlockedScreen({ createdAt, onBack }: { createdAt: string; onBack: () =>
             </>
           )}
         </label>
-
-        {uploadError && (
-          <p className="text-[13px] text-red-500 mt-3 text-center leading-relaxed">{uploadError}</p>
-        )}
+        {uploadError && <p className="text-[13px] text-red-500 mt-3 text-center leading-relaxed">{uploadError}</p>}
       </div>
     </div>
   );
 }
 
-type AppState = "quiz" | "checking" | "blocked" | "loading" | "result" | "error";
-
-// ── Runtime font loader ────────────────────────────────────────
+// ── Font loader ───────────────────────────────────────────────────────────────
 function FontLoader() {
   useEffect(() => {
-    if (!document.querySelector('#google-fonts-manrope-poppins')) {
-      const link = document.createElement('link');
-      link.id = 'google-fonts-manrope-poppins';
-      link.href = 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap';
-      link.rel = 'stylesheet';
+    if (!document.querySelector("#google-fonts-manrope-poppins")) {
+      const link  = document.createElement("link");
+      link.id     = "google-fonts-manrope-poppins";
+      link.href   = "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap";
+      link.rel    = "stylesheet";
       document.head.appendChild(link);
     }
   }, []);
   return null;
 }
 
-// ── Font wrapper to enforce Manrope & Poppins only ────────────
 function FontWrapper({ children }: { children: React.ReactNode }) {
   return (
     <>
       <FontLoader />
       <div style={{ fontFamily: "'Manrope', 'Poppins', sans-serif" }}>
         <style jsx global>{`
-          /* Force all text to use Manrope or Poppins, no other fonts */
-          * {
-            font-family: 'Manrope', 'Poppins', sans-serif !important;
-          }
-          h1, h2, h3, h4, .heading, [class*="font-serif"] {
-            font-family: 'Poppins', 'Manrope', sans-serif !important;
-          }
-          input, button, textarea, select {
-            font-family: 'Manrope', 'Poppins', sans-serif !important;
-          }
+          * { font-family: 'Manrope', 'Poppins', sans-serif !important; }
+          h1, h2, h3, h4, .heading, [class*="font-serif"] { font-family: 'Poppins', 'Manrope', sans-serif !important; }
+          input, button, textarea, select { font-family: 'Manrope', 'Poppins', sans-serif !important; }
         `}</style>
         {children}
       </div>
@@ -324,24 +292,26 @@ function FontWrapper({ children }: { children: React.ReactNode }) {
   );
 }
 
-// ── Main Component ─────────────────────────────────────────────
-export default function HairQuiz() {
-  const [current, setCurrent] = useState(0);
-  const [answers, setAnswers] = useState<Answers>({});
-  const [contactInfo, setContactInfo] = useState({ email: "", phone: "" });
-  const [appState, setAppState] = useState<AppState>("quiz");
-  const [result, setResult] = useState<AnalysisResult | null>(null);
-  const [errorMsg, setErrorMsg] = useState("");
-  const [blockedAt, setBlockedAt] = useState("");
-  const [animKey, setAnimKey] = useState(0);
-  const [contactError, setContactError] = useState("");
+// ── App state ─────────────────────────────────────────────────────────────────
+type AppState = "quiz" | "checking" | "blocked" | "loading" | "result" | "error";
 
-  const [emailError, setEmailError] = useState("");
-  const [phoneError, setPhoneError] = useState("");
+// ── Main Component ────────────────────────────────────────────────────────────
+export default function HairQuiz() {
+  const [current,      setCurrent]      = useState(0);
+  const [answers,      setAnswers]      = useState<Answers>({});
+  const [contactInfo,  setContactInfo]  = useState({ email: "", phone: "" });
+  const [appState,     setAppState]     = useState<AppState>("quiz");
+  const [result,       setResult]       = useState<AnalysisResult | null>(null);
+  const [errorMsg,     setErrorMsg]     = useState("");
+  const [blockedAt,    setBlockedAt]    = useState("");
+  const [animKey,      setAnimKey]      = useState(0);
+  const [contactError, setContactError] = useState("");
+  const [emailError,   setEmailError]   = useState("");
+  const [phoneError,   setPhoneError]   = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [phoneTouched, setPhoneTouched] = useState(false);
 
-  const step = ALL_STEPS[current];
+  const step     = ALL_STEPS[current];
   const complete = isStepComplete(step, answers, contactInfo);
 
   const animate = useCallback(() => {
@@ -363,13 +333,13 @@ export default function HairQuiz() {
       setAppState("loading");
       window.scrollTo({ top: 0, behavior: "smooth" });
       try {
-        const res = await fetch("/api/analyze", {
-          method: "POST",
+        const res  = await fetch("/api/analyze", {
+          method:  "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          body:    JSON.stringify({
             answers: finalAnswers,
-            email: contactInfo.email,
-            phone: `92${contactInfo.phone}`,
+            email:   contactInfo.email,
+            phone:   `92${contactInfo.phone}`,
           }),
         });
         const data = await res.json();
@@ -388,10 +358,10 @@ export default function HairQuiz() {
     setContactError("");
     setAppState("checking");
     try {
-      const res = await fetch("/api/check-contact", {
-        method: "POST",
+      const res  = await fetch("/api/check-contact", {
+        method:  "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: contactInfo.email, phone: contactInfo.phone }),
+        body:    JSON.stringify({ email: contactInfo.email, phone: contactInfo.phone }),
       });
       const data = await res.json();
       if (data.blocked) {
@@ -400,7 +370,7 @@ export default function HairQuiz() {
         return;
       }
       setAppState("quiz");
-      advance();
+      advance(); // → moves to SCANNER_STEP
     } catch {
       setContactError("Could not verify your details. Please try again.");
       setAppState("quiz");
@@ -427,6 +397,13 @@ export default function HairQuiz() {
       checkContactAndAdvance();
       return;
     }
+
+    // Scanner step advances via its own onComplete callback — goNext is not called for it
+    if (step.id === SCANNER_STEP_ID) {
+      advance();
+      return;
+    }
+
     if (current < TOTAL_STEPS - 1) {
       advance();
     } else {
@@ -473,27 +450,17 @@ export default function HairQuiz() {
   const setContactField = useCallback((key: "email" | "phone", value: string) => {
     setContactInfo((prev) => ({ ...prev, [key]: value }));
     setContactError("");
-
     if (key === "email") {
       setEmailTouched(true);
-      if (!value.trim()) {
-        setEmailError("Email address is required.");
-      } else if (!isValidEmail(value)) {
-        setEmailError("Please enter a valid email address (e.g. name@example.com).");
-      } else {
-        setEmailError("");
-      }
+      if (!value.trim()) setEmailError("Email address is required.");
+      else if (!isValidEmail(value)) setEmailError("Please enter a valid email address (e.g. name@example.com).");
+      else setEmailError("");
     }
-
     if (key === "phone") {
       setPhoneTouched(true);
-      if (!value) {
-        setPhoneError("Phone number is required.");
-      } else if (value.length < 10) {
-        setPhoneError(`${value.length}/10 digits entered — must be exactly 10.`);
-      } else {
-        setPhoneError("");
-      }
+      if (!value) setPhoneError("Phone number is required.");
+      else if (value.length < 10) setPhoneError(`${value.length}/10 digits entered — must be exactly 10.`);
+      else setPhoneError("");
     }
   }, []);
 
@@ -517,8 +484,9 @@ export default function HairQuiz() {
     animate();
   };
 
+  // ── Full-screen states ──────────────────────────────────────────────────────
   if (appState === "checking" || appState === "loading") return <FontWrapper><LoadingScreen /></FontWrapper>;
-  if (appState === "error") return <FontWrapper><ErrorScreen message={errorMsg} onRetry={() => setAppState("quiz")} /></FontWrapper>;
+  if (appState === "error")   return <FontWrapper><ErrorScreen message={errorMsg} onRetry={() => setAppState("quiz")} /></FontWrapper>;
   if (appState === "blocked") return <FontWrapper><BlockedScreen createdAt={blockedAt} onBack={restart} /></FontWrapper>;
 
   if (appState === "result" && result) {
@@ -538,6 +506,7 @@ export default function HairQuiz() {
     );
   }
 
+  // ── Quiz shell ──────────────────────────────────────────────────────────────
   return (
     <FontWrapper>
       <div className="min-h-screen bg-[#fafaf8] flex flex-col">
@@ -546,6 +515,8 @@ export default function HairQuiz() {
 
         <main className="flex-1 w-full max-w-2xl mx-auto px-6 mt-8 pb-16">
           <div key={animKey} className="animate-[fadeUp_0.35s_cubic-bezier(0.4,0,0.2,1)]">
+
+            {/* ── Step title + subtitle ───────────────────────────────────── */}
             <h1 className="text-[clamp(26px,5vw,38px)] font-semibold text-[#111111] leading-[1.15] mb-3">
               {step.title}
             </h1>
@@ -554,31 +525,33 @@ export default function HairQuiz() {
               : <div className="mb-8" />
             }
 
-            {step.type === "text2" && step.fields && step.keys && (
+            {/* ── SCANNER STEP ─────────────────────────────────────────────── */}
+            {step.type === "scanner" && (
+              <ScannerStep
+                onComplete={advance}
+                onBack={goBack}
+              />
+            )}
+
+            {/* ── CONTACT STEP ─────────────────────────────────────────────── */}
+            {step.type === "text2" && (step as any).fields && (step as any).keys && (
               <>
                 <div className="flex flex-col gap-4 mb-2">
-                  {step.fields.map((field, i) => {
+                  {(step as any).fields.map((field: string, i: number) => {
                     const isContact = step.id === CONTACT_STEP_ID;
-                    const fieldKey = step.keys![i] as "email" | "phone";
-                    const value = isContact
+                    const fieldKey  = (step as any).keys[i] as "email" | "phone";
+                    const value     = isContact
                       ? contactInfo[fieldKey] ?? ""
-                      : ((answers[step.keys![i]] as string) ?? "");
+                      : ((answers[(step as any).keys[i]] as string) ?? "");
 
                     if (isContact && fieldKey === "phone") {
                       const hasError = phoneTouched && !!phoneError;
                       return (
                         <div key={field}>
-                          <div
-                            className={`w-full flex items-center bg-[#f0f0ed] border-2 rounded-2xl
+                          <div className={`w-full flex items-center bg-[#f0f0ed] border-2 rounded-2xl
                               px-6 py-5 gap-3 transition-all duration-200
-                              ${hasError
-                                ? "border-red-400 bg-[#fff5f5]"
-                                : "border-transparent focus-within:border-[#3a6b2c] focus-within:bg-white"
-                              }`}
-                          >
-                            <span className="text-[17px] text-[#111111] font-medium select-none flex-shrink-0">
-                              +92
-                            </span>
+                              ${hasError ? "border-red-400 bg-[#fff5f5]" : "border-transparent focus-within:border-[#3a6b2c] focus-within:bg-white"}`}>
+                            <span className="text-[17px] text-[#111111] font-medium select-none flex-shrink-0">+92</span>
                             <div className="w-[1.5px] h-6 bg-[#cccccc] flex-shrink-0" />
                             <input
                               type="tel"
@@ -591,10 +564,8 @@ export default function HairQuiz() {
                               }}
                               className="flex-1 bg-transparent outline-none text-[17px] text-[#111111] placeholder-[#aaaaaa]"
                             />
-                            <span
-                              className={`text-[13px] flex-shrink-0 font-medium tabular-nums transition-colors
-                                ${value.length === 10 ? "text-[#3a6b2c]" : hasError ? "text-red-400" : "text-[#aaaaaa]"}`}
-                            >
+                            <span className={`text-[13px] flex-shrink-0 font-medium tabular-nums transition-colors
+                                ${value.length === 10 ? "text-[#3a6b2c]" : hasError ? "text-red-400" : "text-[#aaaaaa]"}`}>
                               {value.length}/10
                             </span>
                           </div>
@@ -614,21 +585,14 @@ export default function HairQuiz() {
                             onChange={(e) => setContactField("email", e.target.value)}
                             onBlur={() => {
                               setEmailTouched(true);
-                              if (!contactInfo.email.trim()) {
-                                setEmailError("Email address is required.");
-                              } else if (!isValidEmail(contactInfo.email)) {
-                                setEmailError("Please enter a valid email address (e.g. name@example.com).");
-                              } else {
-                                setEmailError("");
-                              }
+                              if (!contactInfo.email.trim()) setEmailError("Email address is required.");
+                              else if (!isValidEmail(contactInfo.email)) setEmailError("Please enter a valid email address (e.g. name@example.com).");
+                              else setEmailError("");
                             }}
                             className={`w-full bg-[#f0f0ed] border-2 rounded-2xl px-6 py-5
                               text-[17px] text-[#111111] placeholder-[#aaaaaa] outline-none
                               transition-all duration-200
-                              ${hasError
-                                ? "border-red-400 bg-[#fff5f5]"
-                                : "border-transparent focus:border-[#3a6b2c] focus:bg-white"
-                              }`}
+                              ${hasError ? "border-red-400 bg-[#fff5f5]" : "border-transparent focus:border-[#3a6b2c] focus:bg-white"}`}
                           />
                           {hasError && <FieldError message={emailError} />}
                         </div>
@@ -641,7 +605,7 @@ export default function HairQuiz() {
                         type="text"
                         placeholder={field}
                         value={value}
-                        onChange={(e) => setTextField(step.keys![i], e.target.value)}
+                        onChange={(e) => setTextField((step as any).keys[i], e.target.value)}
                         className="w-full bg-[#f0f0ed] border-2 border-transparent rounded-2xl px-6 py-5
                           text-[17px] text-[#111111] placeholder-[#aaaaaa] outline-none
                           focus:border-[#3a6b2c] focus:bg-white transition-all duration-200"
@@ -666,21 +630,22 @@ export default function HairQuiz() {
               </>
             )}
 
-            {step.type === "single" && step.options && step.key && (
+            {/* ── SINGLE CHOICE ─────────────────────────────────────────────── */}
+            {step.type === "single" && (step as any).options && (step as any).key && (
               <>
                 <div className="flex flex-col gap-3">
-                  {step.options.map((o) => {
+                  {(step as any).options.map((o: string | SelectOption) => {
                     const label = getOptionLabel(o);
-                    const tag = getOptionTag(o);
-                    const dis = isOptionDisabled(o);
+                    const tag   = getOptionTag(o);
+                    const dis   = isOptionDisabled(o);
                     return (
                       <OptionButton
                         key={label}
                         label={label}
                         tag={tag}
                         disabled={dis}
-                        selected={answers[step.key!] === label}
-                        onClick={() => setSingle(step.key!, label, step.autoAdvance && !dis)}
+                        selected={answers[(step as any).key!] === label}
+                        onClick={() => setSingle((step as any).key!, label, (step as any).autoAdvance && !dis)}
                       />
                     );
                   })}
@@ -689,32 +654,42 @@ export default function HairQuiz() {
               </>
             )}
 
-            {step.type === "stages" && step.key && (
+            {/* ── STAGES ───────────────────────────────────────────────────── */}
+            {step.type === "stages" && (step as any).key && (
               <>
                 <div className="grid grid-cols-2 gap-3">
                   {NORWOOD_STAGES.map((s) => (
-                    <StageCard key={s.n} stage={s} selected={answers[step.key!] === s.n} onClick={() => setStage(step.key!, s.n)} />
+                    <StageCard
+                      key={s.n}
+                      stage={s}
+                      selected={answers[(step as any).key!] === s.n}
+                      onClick={() => setStage((step as any).key!, s.n)}
+                    />
                   ))}
                 </div>
                 <NavButtons onBack={goBack} onNext={goNext} canNext={complete} showBack={current > 0} />
               </>
             )}
 
-            {step.type === "multi" && step.options && step.key && (
+            {/* ── MULTI CHOICE ─────────────────────────────────────────────── */}
+            {step.type === "multi" && (step as any).options && (step as any).key && (
               <>
                 <p className="text-[12px] font-semibold text-[#888880] tracking-wider uppercase mb-4">Select all that apply</p>
                 <div className="flex flex-col gap-3">
-                  {step.options.map((o) => {
+                  {(step as any).options.map((o: string | SelectOption) => {
                     const label = getOptionLabel(o);
-                    const sel = ((answers[step.key!] as string[]) ?? []).includes(label);
+                    const sel   = ((answers[(step as any).key!] as string[]) ?? []).includes(label);
                     return (
                       <button
                         key={label}
-                        onClick={() => setMulti(step.key!, label)}
+                        onClick={() => setMulti((step as any).key!, label)}
                         className={`w-full flex items-center gap-4 px-6 py-5 rounded-2xl text-left text-[17px] border-2 transition-all duration-200
-                          ${sel ? "bg-[#eef4eb] border-[#3a6b2c] text-[#3a6b2c] font-medium" : "bg-[#f0f0ed] border-transparent text-[#111111] hover:bg-[#e4e4e0]"}`}
+                          ${sel
+                            ? "bg-[#eef4eb] border-[#3a6b2c] text-[#3a6b2c] font-medium"
+                            : "bg-[#f0f0ed] border-transparent text-[#111111] hover:bg-[#e4e4e0]"}`}
                       >
-                        <span className={`w-[22px] h-[22px] rounded-md border-2 flex-shrink-0 flex items-center justify-center transition-all duration-200 ${sel ? "border-[#3a6b2c] bg-[#3a6b2c]" : "border-[#d5d5cf]"}`}>
+                        <span className={`w-[22px] h-[22px] rounded-md border-2 flex-shrink-0 flex items-center justify-center transition-all duration-200
+                            ${sel ? "border-[#3a6b2c] bg-[#3a6b2c]" : "border-[#d5d5cf]"}`}>
                           {sel && (
                             <svg viewBox="0 0 12 10" fill="none" className="w-3 h-3">
                               <path d="M1 5l3.5 3.5L11 1" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
