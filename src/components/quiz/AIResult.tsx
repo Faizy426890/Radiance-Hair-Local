@@ -14,9 +14,7 @@ interface AIResultProps {
   email?: string;
   answers: any;
   phone: string;
-  /** Captured scalp images from the scanner step (used for display only) */
   scanImages?: CapturedScanImage[];
-  /** Scalp issues already analysed server-side by /api/analyze — no client fetch needed */
   scalpIssues?: ScalpIssue[];
 }
 
@@ -31,7 +29,6 @@ interface ShopifyVariant {
 interface ShopifyProduct { id: number; title: string; vendor: string; image: string; variants: ShopifyVariant[]; }
 interface CheckoutItem { variant_id: number; price: string; productTitle: string; payMethod: "COD" | "Prepaid"; }
 
-// ── Scalp analysis types (from /api/scalp-analyze) ───────────────────────────
 interface HighlightRegion { x: number; y: number; radius: number; }
 interface ScalpIssue {
   problem: string;
@@ -106,17 +103,20 @@ function ScalpImageWithCircle({
   dataUrl,
   region,
   isActive,
+  onClick,
 }: {
   dataUrl: string;
   region: HighlightRegion;
   isActive: boolean;
+  onClick?: () => void;
 }) {
   const imgRef = useRef<HTMLImageElement>(null);
 
   return (
     <div
       className="relative w-full mx-auto rounded-2xl overflow-hidden bg-gray-900"
-      style={{ aspectRatio: "1/1", maxWidth: "320px" }}
+      style={{ aspectRatio: "1/1", maxWidth: "320px", cursor: onClick ? "pointer" : "default" }}
+      onClick={onClick}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -127,7 +127,7 @@ function ScalpImageWithCircle({
         style={{ opacity: isActive ? 1 : 0.55, transition: "opacity 0.3s" }}
       />
 
-      {/* Subtle dark vignette to make the highlight pop */}
+      {/* Subtle dark vignette */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
@@ -136,7 +136,16 @@ function ScalpImageWithCircle({
         }}
       />
 
-      {/* SVG circle overlay */}
+      {/* Click hint overlay */}
+      {onClick && (
+        <div className="absolute bottom-2 right-2 pointer-events-none">
+          <div className="bg-black/50 text-white text-[9px] font-semibold px-2 py-1 rounded-full backdrop-blur-sm">
+            tap to cycle
+          </div>
+        </div>
+      )}
+
+      {/* SVG circle overlay — radius scaled to 45% of original for a tighter highlight */}
       {isActive && (
         <svg
           className="absolute inset-0 w-full h-full pointer-events-none"
@@ -148,14 +157,14 @@ function ScalpImageWithCircle({
           <circle
             cx={region.x * 100}
             cy={region.y * 100}
-            r={region.radius * 100 * 1.1}
+            r={region.radius * 45 * 1.1}
             fill="rgba(239,68,68,0.08)"
           />
           {/* Damage highlight circle */}
           <circle
             cx={region.x * 100}
             cy={region.y * 100}
-            r={region.radius * 100}
+            r={region.radius * 45}
             fill="rgba(239,68,68,0.15)"
             stroke="#ef4444"
             strokeWidth="0.6"
@@ -167,14 +176,14 @@ function ScalpImageWithCircle({
           <circle
             cx={region.x * 100}
             cy={region.y * 100}
-            r={region.radius * 100}
+            r={region.radius * 45}
             fill="none"
             stroke="rgba(239,68,68,0.5)"
             strokeWidth="0.3"
           >
             <animate
               attributeName="r"
-              values={`${region.radius * 100};${region.radius * 100 * 1.25};${region.radius * 100}`}
+              values={`${region.radius * 45};${region.radius * 45 * 1.25};${region.radius * 45}`}
               dur="2s"
               repeatCount="indefinite"
             />
@@ -194,13 +203,6 @@ function ScalpImageWithCircle({
 }
 
 // ── Scalp Issues Section ───────────────────────────────────────────────────────
-/**
- * Displayed inside AIResult.
- * - Pill-style toggle buttons (matches reference screenshot — outlined + filled black variants).
- * - Compact, square (1:1) image with refined damage highlight.
- * - Fully mobile responsive.
- * - Includes a friendly disclaimer so customers stay reassured if highlights are imprecise.
- */
 function ScalpIssuesSection({
   scanImages,
   scalpIssues: preloadedIssues = [],
@@ -212,7 +214,6 @@ function ScalpIssuesSection({
     preloadedIssues.length > 0 ? 0 : null
   );
 
-  // Build image lookup — filter to only valid base64 dataUrls, sorted best-frame first
   const imagePayload = useMemo(() => {
     const ANGLE_LABELS: Record<string, string> = {
       scalp_top:   "Crown",
@@ -238,6 +239,15 @@ function ScalpIssuesSection({
   const activeIssue = activeIdx !== null ? issues[activeIdx] : null;
   const activeImage = activeIssue ? imagePayload[activeIssue.affectedImage] : null;
 
+  // Cycle to the next issue when the image is clicked
+  const handleImageClick = useCallback(() => {
+    if (issues.length === 0) return;
+    setActiveIdx(prev => {
+      if (prev === null) return 0;
+      return (prev + 1) % issues.length;
+    });
+  }, [issues.length]);
+
   return (
     <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
       {/* Header */}
@@ -260,10 +270,9 @@ function ScalpIssuesSection({
       </div>
 
       <div className="p-4 sm:p-5">
-        {/* Issues */}
         {issues.length > 0 && (
           <div className="flex flex-col gap-4">
-            {/* Pill button toggles — matches reference screenshot style */}
+            {/* Pill button toggles */}
             <div className="flex flex-col gap-2.5">
               <p className="text-[10px] font-bold tracking-[0.15em] uppercase text-gray-500">
                 Detected Conditions — tap to view
@@ -306,18 +315,19 @@ function ScalpIssuesSection({
               </div>
             </div>
 
-            {/* Detail panel — shown when a pill is active */}
+            {/* Detail panel */}
             {activeIssue && activeImage && (
               <div
                 className="rounded-2xl overflow-hidden bg-gray-50 border border-gray-200"
                 style={{ animation: "fadeUp 0.3s ease-out both" }}
               >
-                {/* Compact square image */}
+                {/* Image — clickable to cycle issues */}
                 <div className="p-4 sm:p-5 flex justify-center bg-gradient-to-b from-gray-50 to-white">
                   <ScalpImageWithCircle
                     dataUrl={activeImage.dataUrl}
                     region={activeIssue.highlightRegion}
                     isActive={true}
+                    onClick={issues.length > 1 ? handleImageClick : undefined}
                   />
                 </div>
 
@@ -334,6 +344,13 @@ function ScalpIssuesSection({
                       </span>
                     </div>
                   </div>
+
+                  {/* Issue counter */}
+                  {issues.length > 1 && activeIdx !== null && (
+                    <p className="text-[10px] text-gray-400 font-medium">
+                      {activeIdx + 1} of {issues.length} conditions — tap image to cycle
+                    </p>
+                  )}
 
                   {/* Confidence bar */}
                   <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
@@ -365,7 +382,7 @@ function ScalpIssuesSection({
                     </div>
                   )}
 
-                  {/* Friendly disclaimer — keeps customers reassured if highlight is imprecise */}
+                  {/* Disclaimer */}
                   <div className="flex gap-2 pt-1 border-t border-gray-100 mt-2">
                     <svg viewBox="0 0 24 24" fill="none" className="w-3.5 h-3.5 flex-shrink-0 mt-[2px]">
                       <circle cx="12" cy="12" r="10" stroke="#9ca3af" strokeWidth="1.5" />
@@ -380,7 +397,7 @@ function ScalpIssuesSection({
               </div>
             )}
 
-            {/* Mini summary when no pill is active */}
+            {/* Empty state */}
             {activeIdx === null && (
               <p className="text-[12px] text-gray-400 text-center py-3">
                 Tap a condition above to see its location in the scan
@@ -389,7 +406,6 @@ function ScalpIssuesSection({
           </div>
         )}
 
-        {/* No issues detected */}
         {issues.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-6 text-center">
             <span className="text-2xl">✅</span>
@@ -657,7 +673,7 @@ export default function AIResult({ result, onRestart, email, answers, phone, sca
           </div>
         </div>
 
-        {/* ── Scalp Issues Panel (shown when scan images or issues are available) ── */}
+        {/* Scalp Issues Panel */}
         {(scanImages.length > 0 || scalpIssues.length > 0) && (
           <ScalpIssuesSection scanImages={scanImages} scalpIssues={scalpIssues} />
         )}

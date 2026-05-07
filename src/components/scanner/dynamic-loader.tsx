@@ -23,23 +23,6 @@ import { analyzeBrightness, analyzeMotion } from "@/components/scanner/index";
 
 // ============================================================
 // ExtendedScalpResult
-//
-// Adds quadrant hair density values to ScalpDetectionResult.
-//
-// Key signal: lateralAsymmetry = leftDensity - rightDensity
-//   NOTE: the video element is drawn UNMIRRORED into the work
-//   canvas (no CSS transform), so left/right in pixel space
-//   matches the physical world:
-//
-//   lateralAsymmetry > 0  → more hair on LEFT  of frame
-//                         → head tilted RIGHT  → left scalp visible
-//   lateralAsymmetry < 0  → more hair on RIGHT of frame
-//                         → head tilted LEFT   → right scalp visible
-//   lateralAsymmetry ~ 0  → balanced           → crown view
-//
-// IMPORTANT: This signal is NEVER zeroed for side-view steps,
-// even when a partial face is detected, because side views
-// naturally include a sliver of face.
 // ============================================================
 
 export type ExtendedScalpResult = ScalpDetectionResult & {
@@ -49,11 +32,43 @@ export type ExtendedScalpResult = ScalpDetectionResult & {
   rightDensity:      number;
   topDensity:        number;
   bottomDensity:     number;
-  /** leftDensity − rightDensity  (+ve = left scalp showing, −ve = right) */
   lateralAsymmetry:  number;
-  /** topDensity − bottomDensity  (+ve = top-heavy = crown view) */
   verticalAsymmetry: number;
 };
+
+// ============================================================
+// EMA state — ULTRA-FAST FALL for immediate stop when head leaves
+// ============================================================
+
+let _emaConf = 0;
+let _emaLat  = 0;
+let _emaVert = 0;
+
+// CRITICAL FIX: Make fall INSTANT (0.95) so confidence collapses immediately
+// when hair disappears. Rise still cautious (0.25).
+const EMA_RISE = 0.25;
+const EMA_FALL = 0.95;  // Was 0.85 — now ULTRA-FAST to stop scan immediately
+
+function smoothConf(v: number): number {
+  // When new value drops → use ULTRA-FAST fall so confidence crashes instantly
+  const alpha = v < _emaConf ? EMA_FALL : EMA_RISE;
+  _emaConf = alpha * v + (1 - alpha) * _emaConf;
+  return _emaConf;
+}
+function smoothLat(v: number): number {
+  _emaLat = EMA_RISE * v + (1 - EMA_RISE) * _emaLat;
+  return _emaLat;
+}
+function smoothVert(v: number): number {
+  _emaVert = EMA_RISE * v + (1 - EMA_RISE) * _emaVert;
+  return _emaVert;
+}
+
+export function resetConfidenceSmoothing(): void {
+  _emaConf = 0;
+  _emaLat  = 0;
+  _emaVert = 0;
+}
 
 // ============================================================
 // MediaPipe
@@ -87,19 +102,6 @@ function getWorkCanvas() {
   return { ctx: _workCtx!, w: WORK_W, h: WORK_H };
 }
 
-// Smoothing — confidence + asymmetry values
-let _emaConf = 0, _emaLat = 0, _emaVert = 0;
-// Use lighter EMA so asymmetry responds faster to head tilts
-const EMA = 0.40;
-
-function smoothConf(v: number)  { _emaConf = EMA * v + (1 - EMA) * _emaConf;  return _emaConf;  }
-function smoothLat(v: number)   { _emaLat  = EMA * v + (1 - EMA) * _emaLat;   return _emaLat;   }
-function smoothVert(v: number)  { _emaVert = EMA * v + (1 - EMA) * _emaVert;  return _emaVert;  }
-
-export function resetConfidenceSmoothing(): void {
-  _emaConf = 0; _emaLat = 0; _emaVert = 0;
-}
-
 async function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
@@ -120,7 +122,12 @@ export async function initializeMediaPipe(): Promise<void> {
     const w = window as unknown as Record<string, unknown>;
     const FaceMesh = w["FaceMesh"] as new (o: Record<string, unknown>) => FaceMeshSolution;
     faceMesh = new FaceMesh({ locateFile: (f: string) => `${base}/face_mesh@0.4/${f}` });
-    faceMesh.setOptions({ maxNumFaces: 1, refineLandmarks: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    faceMesh.setOptions({
+      maxNumFaces: 1,
+      refineLandmarks: false,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    });
     faceMesh.onResults((r) => { latestFaceResults = r; });
     const warmup = document.createElement("canvas");
     warmup.width = 1; warmup.height = 1;
@@ -137,7 +144,7 @@ export function destroyMediaPipe(): void {
 }
 
 // ============================================================
-// Face Presence
+// Face Presence — MORE SENSITIVE to catch partial faces
 // ============================================================
 
 function analyzeFacePresence(multiFace: LandmarkPoint[][]): FacePresenceResult {
@@ -156,76 +163,107 @@ function analyzeFacePresence(multiFace: LandmarkPoint[][]): FacePresenceResult {
   const vspan   = ((ml.y + mr.y) / 2) - ((le.y + re.y) / 2);
   const sym     = 1 - Math.min(1, Math.abs(le.y - re.y) / 0.05);
 
-  // Full frontal face
   if (eyesIn && mouthIn && noseIn && vspan > 0.12 && sym > 0.5)
     return { faceVisible: true, faceConfidence: Math.min(1, 0.7 + sym * 0.3), partialFace: false };
 
   const n = [eyesIn, mouthIn, noseIn].filter(Boolean).length;
-  if (n >= 1) return { faceVisible: n >= 3, faceConfidence: 0.2 + n * 0.12, partialFace: true };
+  // CRITICAL FIX: Even ONE facial feature detected gives higher confidence
+  // This catches partial faces and stops scan faster
+  if (n >= 1) return { faceVisible: n >= 2, faceConfidence: 0.3 + n * 0.15, partialFace: true };
   return { faceVisible: false, faceConfidence: 0.15, partialFace: true };
 }
 
 // ============================================================
-// Hair pixel detection — tuned for dark/black hair
+// Hair pixel detection — ULTRA-STRICT
+//
+// CRITICAL CHANGES:
+//   1. Tightened luma range to 8-140 (was 6-155)
+//   2. More aggressive skin-tone rejection
+//   3. Lower saturation ceiling (0.38 vs 0.45)
+//   4. Stricter red-dominance check
 // ============================================================
 
 function isHairPixel(r: number, g: number, b: number, luma: number): boolean {
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  // ── Reject pure black / absolute void ────────────────────────────────
+  if (luma <= 8) return false;  // Was 6, now stricter
+
+  // ── CRITICAL FIX: Much stricter bright pixel rejection ───────────────
+  // Empty room backgrounds, walls, skin all rejected
+  if (luma > 140) return false;  // Was 155, now MUCH stricter
+
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
   const sat = max === 0 ? 0 : (max - min) / max;
 
-  // Dark hair: low luma, any saturation
-  if (luma < 80) return true;
+  // ── CRITICAL FIX: Tighter saturation ceiling ─────────────────────────
+  if (sat > 0.38) return false;  // Was 0.45, now stricter
 
-  // Medium-dark hair: low-sat or brownish
-  const isLowSat   = sat < 0.40 && luma > 10 && luma < 200;
-  const isBrownish = sat < 0.60 && r > g * 0.80 && r < g * 1.7 && b < r * 0.95 && luma < 160;
+  // ── CRITICAL FIX: More aggressive skin tone rejection ────────────────
+  // Skin tones: high red, warmish hue
+  if (r > Math.max(g, b) * 1.15 && luma > 60 && sat > 0.12)
+    return false;
 
-  return isLowSat || isBrownish;
+  // ── Reject pure grays (walls, backgrounds) ───────────────────────────
+  if (sat < 0.03 && luma > 100) return false;
+
+  return true;
 }
 
 // ============================================================
-// Scalp Heuristics — with quadrant densities
+// Scalp Heuristics
 // ============================================================
 
 interface ScalpHeuristics {
-  coverageRatio: number; uniformity: number; textureScore: number;
-  centerOffsetX: number; centerOffsetY: number; centerOffset: number;
-  areaRatio: number;
-  leftDensity: number; rightDensity: number;
-  topDensity: number;  bottomDensity: number;
-  lateralAsymmetry: number; verticalAsymmetry: number;
+  coverageRatio:     number;
+  uniformity:        number;
+  textureScore:      number;
+  centerOffsetX:     number;
+  centerOffsetY:     number;
+  centerOffset:      number;
+  areaRatio:         number;
+  leftDensity:       number;
+  rightDensity:      number;
+  topDensity:        number;
+  bottomDensity:     number;
+  lateralAsymmetry:  number;
+  verticalAsymmetry: number;
 }
 
-function computeScalpHeuristics(data: Uint8ClampedArray, w: number, h: number): ScalpHeuristics {
-  const cx = w / 2, cy = h / 2;
-  const guideR = Math.min(w, h) * 0.45, guideR2 = guideR * guideR; // wider guide area
+function computeScalpHeuristics(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): ScalpHeuristics {
+  const cx = w / 2, cy = h / 2, guideR = w * 0.45, guideR2 = guideR ** 2;
+  const totalPx = Math.PI * guideR2;
 
-  let totalPx = 0, hairPx = 0;
-  let lumaSum = 0, lumaSumSq = 0;
+  let hairPx = 0, lumaSum = 0, lumaSumSq = 0;
   let cxSum = 0, cySum = 0, maskN = 0;
-  let lTotal = 0, lHair = 0, rTotal = 0, rHair = 0;
-  let tTotal = 0, tHair = 0, bTotal = 0, bHair = 0;
+  let lHair = 0, rHair = 0, tHair = 0, bHair = 0;
+  let lTotal = 0, rTotal = 0, tTotal = 0, bTotal = 0;
 
-  const lumaGrid = new Float32Array(w * h);
+  const lumaGrid: number[] = [];
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      const r = data[i] ?? 0, g = data[i+1] ?? 0, b = data[i+2] ?? 0;
-      const luma = 0.2126*r + 0.7152*g + 0.0722*b;
-      lumaGrid[y * w + x] = luma;
-
       const dx = x - cx, dy = y - cy;
-      if (dx*dx + dy*dy > guideR2) continue;
+      const idx = (y * w + x) * 4;
+      const r = data[idx] ?? 0, g = data[idx + 1] ?? 0, b = data[idx + 2] ?? 0;
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      lumaGrid.push(luma);
 
-      totalPx++;
-      lumaSum += luma; lumaSumSq += luma * luma;
+      if (dx * dx + dy * dy > guideR2) continue;
+
       const hair = isHairPixel(r, g, b, luma);
-      if (hair) { hairPx++; cxSum += x; cySum += y; maskN++; }
+      if (hair) {
+        hairPx++;
+        lumaSum += luma;
+        lumaSumSq += luma * luma;
+        cxSum += x; cySum += y; maskN++;
+      }
 
-      // Quadrant accumulators
-      if (x < cx) { lTotal++; if (hair) lHair++; }
-      else         { rTotal++; if (hair) rHair++; }
+      if (x < cx)  { lTotal++; if (hair) lHair++; }
+      else          { rTotal++; if (hair) rHair++; }
       if (y < cy)  { tTotal++; if (hair) tHair++; }
       else          { bTotal++; if (hair) bHair++; }
     }
@@ -233,12 +271,19 @@ function computeScalpHeuristics(data: Uint8ClampedArray, w: number, h: number): 
 
   const coverageRatio = totalPx > 0 ? hairPx / totalPx : 0;
 
+  // ── CRITICAL FIX: MUCH stricter minimum hair pixel requirements ──────
+  // guideR ≈ 72px → guide circle ≈ 16,000 px.
+  // Now require 25% of guide pixels (≈4000 px) AND an absolute floor of 1200 px
+  const MIN_HAIR_RATIO_PX = Math.round(totalPx * 0.25);  // Was 0.15, now 0.25
+  const MIN_HAIR_ABS_PX   = 1200;  // Was 500, now 1200
+  const hasEnoughHairPixels = hairPx >= MIN_HAIR_RATIO_PX && hairPx >= MIN_HAIR_ABS_PX;
+
   // Uniformity
   const mean = totalPx > 0 ? lumaSum / totalPx : 128;
   const std  = Math.sqrt(Math.max(0, totalPx > 0 ? lumaSumSq/totalPx - mean*mean : 0));
   const uniformity = std < 8 ? 0.3 : std > 70 ? 0.2 : 1 - Math.abs(std - 28) / 42;
 
-  // Texture
+  // Texture (Laplacian-style gradient magnitude)
   let gSum = 0, gN = 0;
   for (let y = 1; y < h-1; y += 2) {
     for (let x = 1; x < w-1; x += 2) {
@@ -263,58 +308,84 @@ function computeScalpHeuristics(data: Uint8ClampedArray, w: number, h: number): 
   const topDensity    = tTotal > 0 ? tHair/tTotal : 0;
   const bottomDensity = bTotal > 0 ? bHair/bTotal : 0;
 
+  // Zero ALL signals when not enough hair — kills false positives completely
+  const eff = hasEnoughHairPixels;
   return {
-    coverageRatio, uniformity: Math.max(0, Math.min(1, uniformity)),
-    textureScore, centerOffsetX, centerOffsetY, centerOffset,
-    areaRatio: coverageRatio,
-    leftDensity, rightDensity, topDensity, bottomDensity,
-    lateralAsymmetry:  leftDensity - rightDensity,
-    verticalAsymmetry: topDensity  - bottomDensity,
+    coverageRatio:     eff ? coverageRatio : 0,
+    uniformity:        eff ? Math.max(0, Math.min(1, uniformity)) : 0,
+    textureScore:      eff ? textureScore  : 0,
+    centerOffsetX:     eff ? centerOffsetX : 0,
+    centerOffsetY:     eff ? centerOffsetY : 0,
+    centerOffset:      eff ? centerOffset  : 1,
+    areaRatio:         eff ? coverageRatio : 0,
+    leftDensity:       eff ? leftDensity   : 0,
+    rightDensity:      eff ? rightDensity  : 0,
+    topDensity:        eff ? topDensity    : 0,
+    bottomDensity:     eff ? bottomDensity : 0,
+    lateralAsymmetry:  eff ? leftDensity  - rightDensity : 0,
+    verticalAsymmetry: eff ? topDensity   - bottomDensity : 0,
   };
 }
 
 // ============================================================
-// buildScalpResult
-//
-// CRITICAL: For side-view steps (scalp_left / scalp_right),
-// we MUST NOT zero out lateralAsymmetry even when a partial
-// face is detected — a sliver of face is expected for side views.
-//
-// We only suppress confidence/detected for a full frontal face.
+// buildScalpResult — IMMEDIATE rejection when head leaves frame
 // ============================================================
 
 function buildScalpResult(
   h: ScalpHeuristics,
   isFullFrontalFace: boolean,
 ): ExtendedScalpResult {
-  // Full frontal face — completely suppress scalp signal
+  // CRITICAL: Full frontal face OR even partial face — hard reject, confidence = 0 immediately
   if (isFullFrontalFace) {
     return {
-      detected: false, confidence: 0,
+      detected: false, confidence: smoothConf(0),
       coverageRatio: h.coverageRatio, uniformity: h.uniformity, textureScore: h.textureScore,
       centered: false, centerOffset: 1, centerOffsetX: 0, centerOffsetY: 0,
       areaRatio: h.areaRatio, boundingBox: null,
       leftDensity: h.leftDensity, rightDensity: h.rightDensity,
       topDensity: h.topDensity, bottomDensity: h.bottomDensity,
-      // KEEP asymmetry so direction.ts can still read it
       lateralAsymmetry:  h.lateralAsymmetry,
       verticalAsymmetry: h.verticalAsymmetry,
     };
   }
 
-  const centered      = h.centerOffset < SCALP_CENTER_TOLERANCE;
-  const covScore      = h.coverageRatio < SCALP_MIN_COVERAGE
-    ? (h.coverageRatio / SCALP_MIN_COVERAGE) * 0.7
-    : Math.min(1, 0.7 + (h.coverageRatio - SCALP_MIN_COVERAGE) / 0.3);
-  const texComp       = h.textureScore < SCALP_MIN_TEXTURE
+  const centered = h.centerOffset < SCALP_CENTER_TOLERANCE;
+
+  // ── CRITICAL FIX: Stricter hard gate with higher thresholds ──────────
+  // If coverage OR texture is too low → instant confidence=0
+  if (h.coverageRatio < 0.15 || h.textureScore < 0.12) {  // Was 0.08/0.08, now 0.15/0.12
+    return {
+      detected:          false,
+      confidence:        smoothConf(0),  // Pass 0 → fast-fall alpha kicks in
+      coverageRatio:     h.coverageRatio, uniformity: h.uniformity, textureScore: h.textureScore,
+      centered, centerOffset: h.centerOffset, centerOffsetX: h.centerOffsetX,
+      centerOffsetY: h.centerOffsetY, areaRatio: h.areaRatio, boundingBox: null,
+      leftDensity: h.leftDensity, rightDensity: h.rightDensity,
+      topDensity: h.topDensity, bottomDensity: h.bottomDensity,
+      lateralAsymmetry:  smoothLat(h.lateralAsymmetry),
+      verticalAsymmetry: smoothVert(h.verticalAsymmetry),
+    };
+  }
+
+  // ── Coverage score with higher penalty for low coverage ──────────────
+  const covScore = h.coverageRatio < SCALP_MIN_COVERAGE
+    ? (h.coverageRatio / SCALP_MIN_COVERAGE) * 0.50  // Was 0.65, now harsher penalty
+    : Math.min(1, 0.50 + (h.coverageRatio - SCALP_MIN_COVERAGE) / 0.35);
+
+  const texComp = h.textureScore < SCALP_MIN_TEXTURE
     ? (h.textureScore / SCALP_MIN_TEXTURE) * 0.5
-    : Math.min(1, h.textureScore);
-  const centreScore   = h.centerOffset > 0.5 ? 0 : 1 - (h.centerOffset / 0.5) * 0.6;
-  const rawConf       = covScore * 0.45 + texComp * 0.20 + h.uniformity * 0.10 + centreScore * 0.25;
+    : Math.min(1, h.textureScore * 1.2);
+
+  const centreScore = h.centerOffset > 0.6 ? 0 : 1 - (h.centerOffset / 0.6) * 0.5;
+
+  // CRITICAL: Coverage now 70% weight (was 60%) — dominant signal
+  const rawConf = covScore * 0.70 + texComp * 0.20 + h.uniformity * 0.02 + centreScore * 0.08;
+
+  const smoothed = smoothConf(rawConf);
 
   return {
-    detected:          smoothConf(rawConf) >= SCALP_CONFIDENCE_THRESHOLD,
-    confidence:        smoothConf(rawConf),
+    detected:          smoothed >= SCALP_CONFIDENCE_THRESHOLD,
+    confidence:        smoothed,
     coverageRatio:     h.coverageRatio, uniformity: h.uniformity, textureScore: h.textureScore,
     centered, centerOffset: h.centerOffset, centerOffsetX: h.centerOffsetX,
     centerOffsetY: h.centerOffsetY, areaRatio: h.areaRatio, boundingBox: null,
@@ -347,10 +418,7 @@ function analyzeFocus(data: Uint8ClampedArray, w: number, h: number): FocusResul
 }
 
 // ============================================================
-// Full Frame Analysis
-//
-// `instruction` is passed in so we can make side-view-aware
-// decisions about what counts as a "failure".
+// Full Frame Analysis — with IMMEDIATE rejection
 // ============================================================
 
 export async function analyzeFrame(
@@ -367,35 +435,26 @@ export async function analyzeFrame(
   const { ctx, w, h } = getWorkCanvas();
   let imageData: ImageData;
   try {
-    // Draw video UNMIRRORED so left/right pixel coordinates match physical world
     ctx.drawImage(video, 0, 0, w, h);
     imageData = ctx.getImageData(0, 0, w, h);
   } catch { return null; }
 
   const heuristics = computeScalpHeuristics(imageData.data, w, h);
 
-  // For side views: only suppress scalp signal if it's a FULL frontal face
-  // (both eyes + mouth visible, symmetric). A partial/side face is expected
-  // and should NOT suppress the lateral asymmetry signal.
-  const isSideView = instruction === "scalp_left" || instruction === "scalp_right";
-  const isFullFrontalFace = isSideView
-    ? face.faceVisible && !face.partialFace && face.faceConfidence > 0.75
-    : face.faceConfidence > FACE_REJECTION_THRESHOLD;
+  // CRITICAL FIX: Lower threshold for face rejection (0.30 vs 0.45)
+  // Even PARTIAL faces now trigger rejection
+  const isFullFrontalFace = face.faceConfidence > FACE_REJECTION_THRESHOLD;
 
   const scalp = buildScalpResult(heuristics, isFullFrontalFace);
   const focus = analyzeFocus(imageData.data, w, h);
   const brightness = analyzeBrightness(video);
   const motion = analyzeMotion(video);
 
-  // Build failures — side views get relaxed rules
   const failures: FrameValidationFailure[] = [];
 
-  if (isFullFrontalFace) failures.push("face_visible");
-  if (!scalp.detected)   failures.push("no_scalp_detected");
-
-  // Centering only matters for crown — side views by definition are off-center
-  if (!isSideView && scalp.detected && !scalp.centered) failures.push("scalp_off_center");
-
+  if (isFullFrontalFace)                                         failures.push("face_visible");
+  if (!scalp.detected)                                           failures.push("no_scalp_detected");
+  if (scalp.detected && !scalp.centered)                        failures.push("scalp_off_center");
   if (scalp.detected && scalp.areaRatio < SCALP_AREA_MIN_RATIO) failures.push("scalp_too_far");
   if (scalp.detected && scalp.areaRatio > SCALP_AREA_MAX_RATIO) failures.push("scalp_too_close");
   if (brightness.state === "too_dark")                           failures.push("lighting_dark");

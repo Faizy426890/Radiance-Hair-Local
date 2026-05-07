@@ -25,7 +25,7 @@ import { PermissionScreen }    from "@/components/scanner/PermissionScreen";
 import type { FrameAnalysis, CapturedScanImage } from "@/lib";
 
 const BRAND         = "#3a6b2c";
-const MIN_IMAGES    = 3;    // 1 valid image per angle (top / left / right)
+const MIN_IMAGES    = 2;    // minimum valid images needed (scanner may only do 1 angle)
 const ADVANCE_DELAY = 1800; // ms — let user see the success state
 const MAX_WAIT_MS   = 5000; // max extra time to wait for dataUrls to populate
 
@@ -121,14 +121,19 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
   useEffect(() => {
     if (scanState.phase !== "complete" || completedRef.current) return;
 
-    // Build the full image set: primary + background frames
+    // Build the full image set: all primaries + ALL background frames
     const buildImageSet = (): CapturedScanImage[] => {
       const all: CapturedScanImage[] = [];
-      scanState.capturedImages.forEach((primary, i) => {
+      // Add all primary captures first
+      scanState.capturedImages.forEach((primary) => {
         all.push(primary);
-        const bg = scanState.backgroundImages?.[i];
-        if (bg) all.push(bg);
       });
+      // Add ALL background images (scanner stores them all in one flat array)
+      if (scanState.backgroundImages) {
+        scanState.backgroundImages.forEach((bg) => {
+          all.push(bg);
+        });
+      }
       return all;
     };
 

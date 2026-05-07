@@ -25,7 +25,7 @@ const GEMINI_API_KEY =
 const MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
-const MIN_IMAGES = 3;
+const MIN_IMAGES = 2;
 const MAX_IMAGES = 6;
 
 const ALLOWED_PROBLEMS = [
@@ -439,7 +439,7 @@ export async function POST(
     let scalpIssues: HairIssue[] = [];
 
     if (images && Array.isArray(images) && images.length >= MIN_IMAGES) {
-      console.log("🖼️  Analyzing scalp images...");
+      console.log("🖼️  Analyzing scalp images...",images);
       
       // Build questionnaire from answers for context
       const questionnaire = {

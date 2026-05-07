@@ -1,10 +1,10 @@
 import type { ScanInstruction, ScanStep } from "@/lib";
 
 // ============================================================
-// Scan Configuration — 3 scalp angles × 5s each = 15s
+// Scan Configuration — 1 scalp angle × 10s
 // ============================================================
 
-export const SCAN_TOTAL_SECONDS = 15;
+export const SCAN_TOTAL_SECONDS = 10;
 export const FRAME_CAPTURE_INTERVAL_MS = 350;
 export const FRAME_SAMPLE_THROTTLE_MS  = 100;
 export const MAX_STORED_FRAMES = 30;
@@ -40,44 +40,49 @@ export const CAMERA_FALLBACK_CONSTRAINTS: MediaStreamConstraints = {
 // Brightness Thresholds
 // ============================================================
 
-export const BRIGHTNESS_TOO_DARK    = 30;   // relaxed from 45
-export const BRIGHTNESS_OVEREXPOSED = 240;  // relaxed from 225
+export const BRIGHTNESS_TOO_DARK    = 30;
+export const BRIGHTNESS_OVEREXPOSED = 240;
 
 // ============================================================
-// Scalp Detection Thresholds — RELAXED for usability
+// Scalp Detection Thresholds — ULTRA-STRICT: ONLY REAL SCALP/HAIR PASSES
 // ============================================================
 
-/** Minimum confidence (0-1) before validation passes */
-export const SCALP_CONFIDENCE_THRESHOLD = 0.45;  // relaxed from 0.62
-/** Confidence below which analysis pauses immediately */
-export const SCALP_PAUSE_THRESHOLD      = 0.25;  // relaxed from 0.45
-/** Minimum hair-region coverage inside the guide circle */
-export const SCALP_MIN_COVERAGE         = 0.30;  // relaxed from 0.55
-/** Minimum texture score for hair-like content */
-export const SCALP_MIN_TEXTURE          = 0.12;  // relaxed from 0.18
-/** Maximum face-confidence allowed (above this = face visible, fail) */
-export const FACE_REJECTION_THRESHOLD   = 0.55;  // relaxed from 0.35
-/** Max normalized offset of scalp center from guide center */
-export const SCALP_CENTER_TOLERANCE     = 0.35;  // relaxed from 0.18
-/** Scalp area ratio bounds (relative to guide circle area) */
-export const SCALP_AREA_MIN_RATIO       = 0.20;  // relaxed from 0.35
-export const SCALP_AREA_MAX_RATIO       = 0.98;  // relaxed from 0.95
+/** Minimum confidence (0-1) before validation passes — RAISED to 0.70 */
+export const SCALP_CONFIDENCE_THRESHOLD = 0.70;
+
+/** Confidence below which analysis pauses IMMEDIATELY — RAISED to 0.60 */
+export const SCALP_PAUSE_THRESHOLD      = 0.60;
+
+/** Minimum hair-region coverage inside the guide circle — RAISED to 0.50 */
+export const SCALP_MIN_COVERAGE         = 0.50;
+
+/** Minimum texture score — RAISED to 0.25 (empty backgrounds have ~0.05-0.10) */
+export const SCALP_MIN_TEXTURE          = 0.25;
+
+/** Maximum face-confidence allowed before rejecting frame — LOWERED to 0.30 */
+export const FACE_REJECTION_THRESHOLD   = 0.30;
+
+/** Max normalized offset of scalp center from guide center — TIGHTENED */
+export const SCALP_CENTER_TOLERANCE     = 0.25;
+
+/** Scalp area ratio bounds (relative to guide circle area) — TIGHTENED */
+export const SCALP_AREA_MIN_RATIO       = 0.40;
+export const SCALP_AREA_MAX_RATIO       = 0.95;
 
 // ============================================================
-// Focus Threshold — relaxed so slight motion doesn't block
+// Focus Threshold — RAISED for sharper requirement
 // ============================================================
 
-export const FOCUS_SHARPNESS_THRESHOLD = 6;  // relaxed from 12
+export const FOCUS_SHARPNESS_THRESHOLD = 10;
 
 // ============================================================
-// Motion Stability — relaxed so normal hand tremor is ok
+// Motion Stability — TIGHTENED
 // ============================================================
 
-export const MOTION_STABILITY_THRESHOLD = 28;  // relaxed from 18
+export const MOTION_STABILITY_THRESHOLD = 25;
 
 // ============================================================
-// Scalp Scan Steps — 3 angles × 5s each = 15s total
-// Order: Crown (top) → Left Side → Right Side
+// Scalp Scan Steps — Crown only × 10s
 // ============================================================
 
 export const DEFAULT_SCAN_STEPS: ScanStep[] = [
@@ -85,23 +90,7 @@ export const DEFAULT_SCAN_STEPS: ScanStep[] = [
     instruction: "scalp_top",
     label:       "Crown",
     completed:   false,
-    timeRequired: 5000,
-    startedAt:   null,
-    capturedImage: null,
-  },
-  {
-    instruction: "scalp_left",
-    label:       "Left Side",
-    completed:   false,
-    timeRequired: 5000,
-    startedAt:   null,
-    capturedImage: null,
-  },
-  {
-    instruction: "scalp_right",
-    label:       "Right Side",
-    completed:   false,
-    timeRequired: 5000,
+    timeRequired: 10000,
     startedAt:   null,
     capturedImage: null,
   },

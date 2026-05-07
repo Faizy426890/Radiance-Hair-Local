@@ -11,30 +11,14 @@ import {
 } from "@/lib/index2";
 
 // ============================================================
-// Scalp validation — feedback for paused/active states
+// Scalp validation — Crown (scalp_top) only
 //
-// 3-step scan: Crown → Left Side → Right Side
-//
-// Angle detection uses lateralAsymmetry from the heuristics:
-//
-//   Crown (scalp_top):
-//     Camera above head pointing down. Hair fills guide evenly,
-//     coverageRatio high (≥0.40), centerOffsetX near 0.
-//
-//   Left side (scalp_left):
-//     User tilts head RIGHT → left parietal faces camera →
-//     more hair on LEFT half → lateralAsymmetry > SIDE_TILT_MIN
-//
-//   Right side (scalp_right):
-//     User tilts head LEFT → right parietal faces camera →
-//     more hair on RIGHT half → lateralAsymmetry < -SIDE_TILT_MIN
-//
-// KEY RELAXATIONS vs previous version:
-//   - Face rejection is skipped for side views (face naturally
-//     appears partially when tilting head sideways)
-//   - Side tilt threshold lowered to 0.04 (very slight tilt ok)
-//   - Crown coverage threshold lowered to 0.40
-//   - partialFace block only fires for crown step
+// STRICT rules:
+//   1. Any frame where coverage < 0.08 → IMMEDIATE pause (hard gate)
+//   2. Any frame where confidence < SCALP_PAUSE_THRESHOLD → IMMEDIATE pause
+//   3. Face detected → IMMEDIATE pause (user must show only scalp)
+//   4. Coverage must reach SCALP_MIN_COVERAGE before passes=true
+//   5. HIGH_CONFIDENCE_BYPASS raised so micro-checks still run
 // ============================================================
 
 export interface ScalpValidationResult {
@@ -43,17 +27,11 @@ export interface ScalpValidationResult {
   shouldPause: boolean;
 }
 
-// When scalp confidence is at or above this level, skip
-// positioning / area / centering micro-checks.
-const HIGH_CONFIDENCE_BYPASS = 0.55;
+// Only bypass micro-checks when we are extremely confident
+const HIGH_CONFIDENCE_BYPASS = 0.80;
 
-// Minimum lateral asymmetry to consider a side tilt "detected".
-// Very low — just needs a slight lean, not a full 90° tilt.
-const SIDE_TILT_MIN = 0.04;
-
-// Face confidence above which we reject — only for crown step.
-// Side steps naturally show partial face, so we skip this check there.
-const FACE_BLOCK_CONFIDENCE = 0.70;
+// Face confidence above which we hard-reject — any face = not scalp
+const FACE_BLOCK_CONFIDENCE = 0.45;
 
 export function validateScalp(
   instruction: ScanInstruction,
@@ -63,54 +41,61 @@ export function validateScalp(
   inFocus: boolean
 ): ScalpValidationResult {
 
-  // ── 1. Face block — ONLY for crown step, and only full face ──────────
-  // Side views naturally show the side of your face, so we allow that.
-  if (instruction === "scalp_top") {
-    if (face.faceVisible && face.faceConfidence > FACE_BLOCK_CONFIDENCE && scalp.confidence < HIGH_CONFIDENCE_BYPASS) {
-      return {
-        passes: false,
-        warningMessage: "Face detected — point camera down at your scalp",
-        shouldPause: true,
-      };
-    }
-    // Partial face on crown — only block if very confident it's a face
-    if (face.partialFace && face.faceConfidence > 0.75 && scalp.confidence < HIGH_CONFIDENCE_BYPASS) {
-      return {
-        passes: false,
-        warningMessage: "Tilt camera more — show the top of your head",
-        shouldPause: true,
-      };
-    }
-  }
-
-  // ── 2. No scalp detected at all — pause with positioning hint ──────────
-  if (scalp.confidence < SCALP_PAUSE_THRESHOLD) {
+  // ── 0. IMMEDIATE pause: virtually nothing hair-like in guide circle ───
+  // coverageRatio = 0 means the pixel guard zeroed everything → no scalp at all
+  if (scalp.coverageRatio < 0.08 || scalp.confidence < 0.10) {
     return {
       passes: false,
-      warningMessage: getPositioningHint(instruction),
+      warningMessage: "Hold camera above head — point straight down at scalp",
       shouldPause: true,
     };
   }
 
-  // ── 3. Scalp partially detected, not confident enough yet ──────────────
+  // ── 1. IMMEDIATE pause: any face detected ────────────────────────────
+  // Crown view must show ONLY hair/scalp — no face whatsoever
+  if (face.faceVisible && face.faceConfidence > FACE_BLOCK_CONFIDENCE) {
+    return {
+      passes: false,
+      warningMessage: "Face detected — point camera down at the top of your head",
+      shouldPause: true,
+    };
+  }
+  if (face.partialFace && face.faceConfidence > 0.55) {
+    return {
+      passes: false,
+      warningMessage: "Tilt camera more — show only the crown of your head",
+      shouldPause: true,
+    };
+  }
+
+  // ── 2. IMMEDIATE pause: confidence too low ────────────────────────────
+  if (scalp.confidence < SCALP_PAUSE_THRESHOLD) {
+    return {
+      passes: false,
+      warningMessage: "Hold camera above head — point straight down at scalp",
+      shouldPause: true,
+    };
+  }
+
+  // ── 3. Scalp detected but not confident enough yet ───────────────────
   if (!scalp.detected) {
     if (scalp.coverageRatio < 0.25) {
       return {
         passes: false,
-        warningMessage: getPositioningHint(instruction),
-        shouldPause: true,
+        warningMessage: "Move camera closer — more scalp needed in frame",
+        shouldPause: true,   // pause even here — don't let timer run on weak signal
       };
     }
     return {
       passes: false,
       warningMessage: "Hold steady — locking onto scalp",
-      shouldPause: false,
+      shouldPause: true,
     };
   }
 
-  // ── 4. High-confidence fast-path ───────────────────────────────────────
+  // ── 4. High-confidence fast-path ─────────────────────────────────────
   if (scalp.confidence >= HIGH_CONFIDENCE_BYPASS) {
-    const angleResult = validateAngle(instruction, scalp);
+    const angleResult = validateCrownAngle(scalp);
     if (angleResult) return angleResult;
 
     if (!inFocus) {
@@ -122,9 +107,8 @@ export function validateScalp(
     return { passes: true, warningMessage: null, shouldPause: false };
   }
 
-  // ── 5. Below high-confidence — positioning checks ──────────────────────
-  // Skip centering check for side views — hair won't be centered when tilted
-  if (instruction === "scalp_top" && !scalp.centered) {
+  // ── 5. Below high-confidence — full positioning checks ───────────────
+  if (!scalp.centered) {
     return {
       passes: false,
       warningMessage: getCenteringHint(scalp),
@@ -148,115 +132,49 @@ export function validateScalp(
     return { passes: false, warningMessage: "Hold still for analysis", shouldPause: false };
   }
 
-  const angleResult = validateAngle(instruction, scalp);
+  const angleResult = validateCrownAngle(scalp);
   if (angleResult) return angleResult;
 
   return { passes: true, warningMessage: null, shouldPause: false };
 }
 
 // ============================================================
-// Angle Validation
-//
-// Uses lateralAsymmetry (leftDensity − rightDensity) from
-// ExtendedScalpResult to detect side tilts.
-//
-//   lateralAsymmetry > +SIDE_TILT_MIN → more hair on LEFT
-//     = device/head tilted so LEFT scalp is visible
-//
-//   lateralAsymmetry < -SIDE_TILT_MIN → more hair on RIGHT
-//     = device/head tilted so RIGHT scalp is visible
-//
-//   ~0 → balanced = crown view
-//
-// Falls back to centerOffsetX if lateralAsymmetry unavailable.
+// Crown angle validation (scalp_top only)
 // ============================================================
 
-function validateAngle(
-  instruction: ScanInstruction,
-  scalp: ScalpDetectionResult
-): ScalpValidationResult | null {
-  const extended = scalp as ScalpDetectionResult & {
-    centerOffsetX?: number;
-    lateralAsymmetry?: number;
-  };
-
-  // Prefer lateralAsymmetry; fall back to centerOffsetX for compatibility
-  const lateralAsymmetry = extended.lateralAsymmetry ?? 0;
-  const offsetX = extended.centerOffsetX ?? 0;
-
-  // Use whichever signal has larger magnitude as primary indicator
-  const lateralSignal = Math.abs(lateralAsymmetry) > Math.abs(offsetX) * 0.5
-    ? lateralAsymmetry
-    : -offsetX; // centerOffsetX sign is inverted vs lateralAsymmetry
-
-  switch (instruction) {
-
-    case "scalp_top": {
-      // Crown — hair should fill guide with reasonable coverage
-      // Lowered from 0.55 to 0.40 — less strict for varying hair densities
-      if (scalp.coverageRatio < 0.40) {
-        return {
-          passes: false,
-          warningMessage: "Point camera straight down at top of head",
-          shouldPause: false,
-        };
-      }
-      // If heavily tilted sideways, nudge back — but very lenient (0.35)
-      if (Math.abs(lateralSignal) > 0.35) {
-        return {
-          passes: false,
-          warningMessage: "Keep head level — crown should face camera",
-          shouldPause: false,
-        };
-      }
-      return null;
-    }
-
-    case "scalp_left": {
-      // User tilts head RIGHT → left parietal up → lateralSignal > SIDE_TILT_MIN
-      // Very low threshold — any slight tilt is acceptable
-      if (lateralSignal < SIDE_TILT_MIN) {
-        return {
-          passes: false,
-          warningMessage: "Tilt your head to the RIGHT to show left scalp",
-          shouldPause: false,
-        };
-      }
-      return null;
-    }
-
-    case "scalp_right": {
-      // User tilts head LEFT → right parietal up → lateralSignal < -SIDE_TILT_MIN
-      if (lateralSignal > -SIDE_TILT_MIN) {
-        return {
-          passes: false,
-          warningMessage: "Tilt your head to the LEFT to show right scalp",
-          shouldPause: false,
-        };
-      }
-      return null;
-    }
-
-    default:
-      return null;
+function validateCrownAngle(scalp: ScalpDetectionResult): ScalpValidationResult | null {
+  // Crown needs meaningful coverage — real scalp fills the circle
+  if (scalp.coverageRatio < 0.35) {
+    return {
+      passes: false,
+      warningMessage: "Point camera straight down at top of head",
+      shouldPause: false,
+    };
   }
+
+  const extended = scalp as ScalpDetectionResult & { lateralAsymmetry?: number; centerOffsetX?: number };
+  const lat = extended.lateralAsymmetry ?? 0;
+  const offX = extended.centerOffsetX ?? 0;
+  const lateralSignal = Math.abs(lat) > Math.abs(offX) * 0.5 ? lat : -offX;
+
+  // If heavily tilted sideways, nudge back to crown view
+  if (Math.abs(lateralSignal) > 0.28) {
+    return {
+      passes: false,
+      warningMessage: "Keep head level — crown should face camera directly",
+      shouldPause: false,
+    };
+  }
+
+  return null;
 }
 
 // ============================================================
 // Helpers
 // ============================================================
 
-function getPositioningHint(instruction: ScanInstruction): string {
-  switch (instruction) {
-    case "scalp_top":   return "Hold camera above head — point straight down";
-    case "scalp_left":  return "Slightly tilt head RIGHT to show left scalp";
-    case "scalp_right": return "Slightly tilt head LEFT to show right scalp";
-    default:            return "Position scalp in the guide circle";
-  }
-}
-
 function getCenteringHint(scalp: ScalpDetectionResult): string {
-  if (scalp.centerOffset > 0.4) return "Reposition scalp in the guide circle";
+  if (scalp.centerOffset > 0.4) return "Reposition — centre scalp in the guide circle";
   return "Centre scalp in the guide circle";
 }
 
