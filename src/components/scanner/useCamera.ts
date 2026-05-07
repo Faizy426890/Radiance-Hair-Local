@@ -6,8 +6,7 @@ import { CAMERA_CONSTRAINTS, CAMERA_FALLBACK_CONSTRAINTS } from "@/lib/index2";
 
 export function useCamera(): UseCameraReturn {
   // ✅ FIXED HERE
-  const videoRef = useRef<HTMLVideoElement>(null);
-
+const videoRef = useRef<HTMLVideoElement>(null!);
   const streamRef = useRef<MediaStream | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [isReady, setIsReady] = useState(false);
