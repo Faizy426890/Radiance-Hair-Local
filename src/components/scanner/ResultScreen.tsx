@@ -1,14 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import type { ScanState, CapturedScanImage } from "@/lib";
+import type { AnalyzedImage } from "@/lib/hairIssues";
+import { HairIssuesPanel } from "../hairIssuesPanel";
 
 const BRAND = "#65834d";
 
 interface SuccessScreenProps {
   scanState: ScanState;
   onReset: () => void;
+  /** Live video element from the camera — used by HairIssuesPanel to
+   *  auto-snapshot frames if upstream captures are missing. */
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
 }
 
 const ANGLE_LABELS: Record<string, string> = {
@@ -17,7 +22,7 @@ const ANGLE_LABELS: Record<string, string> = {
   scalp_right: "Right Side",
 };
 
-export function SuccessScreen({ scanState, onReset }: SuccessScreenProps) {
+export function SuccessScreen({ scanState, onReset, videoRef }: SuccessScreenProps) {
   const { capturedImages, backgroundImages = [], capturedFrameCount, steps } = scanState;
   const [showResults, setShowResults] = useState(false);
 
@@ -27,6 +32,18 @@ export function SuccessScreen({ scanState, onReset }: SuccessScreenProps) {
     allImages.push({ ...img, shotLabel: "Shot 1", isBestFrame: true });
     if (bgImg) allImages.push({ ...bgImg, shotLabel: "Shot 2", isBestFrame: false });
   });
+
+  // Stable, ordered list passed to Gemini. Issue.affectedImage indexes into this.
+  const analyzedImages: AnalyzedImage[] = useMemo(
+    () =>
+      allImages.map((img, i) => ({
+        dataUrl: img.dataUrl,
+        label: ANGLE_LABELS[img.instruction] ?? img.label ?? `View ${i + 1}`,
+        instruction: img.instruction,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [capturedImages, backgroundImages]
+  );
 
   return (
     <motion.div
@@ -228,6 +245,15 @@ export function SuccessScreen({ scanState, onReset }: SuccessScreenProps) {
                 <span className="font-semibold text-slate-700">{allImages.length} images</span> captured across{" "}
                 <span className="font-semibold text-slate-700">3 angles</span>. Ready for AI analysis.
               </p>
+            </div>
+
+            {/* AI hair issue detection — Gemini-powered */}
+            <div className="mt-5">
+              <HairIssuesPanel
+                images={analyzedImages}
+                enabled={showResults}
+                videoRef={videoRef}
+              />
             </div>
           </motion.div>
         )}

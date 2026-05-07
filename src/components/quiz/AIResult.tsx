@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Image from "next/image";
 import type { AnalysisResult } from "@/types/quiz";
+import type { CapturedScanImage } from "@/lib";
 import { NORWOOD_STAGES } from "@/data/quizSteps";
 import catalogData from "@/lib/data.json";
 import DoctorConsultation from "./DoctorConsultation";
@@ -13,6 +14,10 @@ interface AIResultProps {
   email?: string;
   answers: any;
   phone: string;
+  /** Captured scalp images from the scanner step (used for display only) */
+  scanImages?: CapturedScanImage[];
+  /** Scalp issues already analysed server-side by /api/analyze — no client fetch needed */
+  scalpIssues?: ScalpIssue[];
 }
 
 interface ShopifyVariant {
@@ -24,8 +29,19 @@ interface ShopifyVariant {
   admin_graphql_api_id: string; position: number;
 }
 interface ShopifyProduct { id: number; title: string; vendor: string; image: string; variants: ShopifyVariant[]; }
-interface DataJson { products: ShopifyProduct[]; }
 interface CheckoutItem { variant_id: number; price: string; productTitle: string; payMethod: "COD" | "Prepaid"; }
+
+// ── Scalp analysis types (from /api/scalp-analyze) ───────────────────────────
+interface HighlightRegion { x: number; y: number; radius: number; }
+interface ScalpIssue {
+  problem: string;
+  severity: "Mild" | "Moderate" | "Severe";
+  confidence: number;
+  explanation: string;
+  affectedImage: number;
+  highlightRegion: HighlightRegion;
+  recommendation: string;
+}
 
 function tokenise(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9\s]/g, "").split(/\s+/).filter(Boolean);
@@ -47,7 +63,7 @@ function pct(price: string, cmp: string) {
   return (!c || c <= p) ? null : Math.round(((c - p) / c) * 100);
 }
 
-// Score Ring
+// ── Score Ring ────────────────────────────────────────────────────────────────
 function ScoreRing({ score }: { score: number }) {
   const r = 38, circ = 2 * Math.PI * r;
   const color = score >= 70 ? "#2D6A2D" : score >= 40 ? "#8B6914" : "#C0392B";
@@ -67,7 +83,7 @@ function ScoreRing({ score }: { score: number }) {
   );
 }
 
-// Priority Badge
+// ── Priority Badge ────────────────────────────────────────────────────────────
 function Badge({ p }: { p: string }) {
   const s =
     p === "primary"   ? "bg-[#050d0c] text-white" :
@@ -76,17 +92,317 @@ function Badge({ p }: { p: string }) {
   return <span className={`text-[9px] font-bold uppercase tracking-[0.1em] px-2 py-0.5 rounded-full flex-shrink-0 ${s}`}>{p}</span>;
 }
 
-// Section Header
-function SectionLabel({ children }: { children: React.ReactNode }) {
+// ── Severity pill ─────────────────────────────────────────────────────────────
+function SeverityPill({ severity }: { severity: string }) {
+  const s =
+    severity === "Severe"   ? "bg-red-100 text-red-700 border border-red-200" :
+    severity === "Moderate" ? "bg-amber-100 text-amber-700 border border-amber-200" :
+                              "bg-green-100 text-green-700 border border-green-200";
+  return <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${s}`}>{severity}</span>;
+}
+
+// ── Scalp Image with animated damage circle overlay ───────────────────────────
+function ScalpImageWithCircle({
+  dataUrl,
+  region,
+  isActive,
+}: {
+  dataUrl: string;
+  region: HighlightRegion;
+  isActive: boolean;
+}) {
+  const imgRef = useRef<HTMLImageElement>(null);
+
   return (
-    <div className="flex items-center gap-2 mb-3">
-      <div className="h-[2px] w-4 rounded bg-[#2D6A2D]" />
-      <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-[#2D6A2D]">{children}</p>
+    <div
+      className="relative w-full mx-auto rounded-2xl overflow-hidden bg-gray-900"
+      style={{ aspectRatio: "1/1", maxWidth: "320px" }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        ref={imgRef}
+        src={dataUrl}
+        alt="Scalp scan"
+        className="w-full h-full object-cover"
+        style={{ opacity: isActive ? 1 : 0.55, transition: "opacity 0.3s" }}
+      />
+
+      {/* Subtle dark vignette to make the highlight pop */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            "radial-gradient(circle at center, transparent 40%, rgba(0,0,0,0.25) 100%)",
+        }}
+      />
+
+      {/* SVG circle overlay */}
+      {isActive && (
+        <svg
+          className="absolute inset-0 w-full h-full pointer-events-none"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          style={{ overflow: "visible" }}
+        >
+          {/* Soft outer glow */}
+          <circle
+            cx={region.x * 100}
+            cy={region.y * 100}
+            r={region.radius * 100 * 1.1}
+            fill="rgba(239,68,68,0.08)"
+          />
+          {/* Damage highlight circle */}
+          <circle
+            cx={region.x * 100}
+            cy={region.y * 100}
+            r={region.radius * 100}
+            fill="rgba(239,68,68,0.15)"
+            stroke="#ef4444"
+            strokeWidth="0.6"
+            strokeDasharray="2 1.5"
+          >
+            <animate attributeName="stroke-dashoffset" from="0" to="-20" dur="2s" repeatCount="indefinite" />
+          </circle>
+          {/* Pulsing ring */}
+          <circle
+            cx={region.x * 100}
+            cy={region.y * 100}
+            r={region.radius * 100}
+            fill="none"
+            stroke="rgba(239,68,68,0.5)"
+            strokeWidth="0.3"
+          >
+            <animate
+              attributeName="r"
+              values={`${region.radius * 100};${region.radius * 100 * 1.25};${region.radius * 100}`}
+              dur="2s"
+              repeatCount="indefinite"
+            />
+            <animate attributeName="opacity" values="0.8;0;0.8" dur="2s" repeatCount="indefinite" />
+          </circle>
+          {/* Crosshair dot */}
+          <circle
+            cx={region.x * 100}
+            cy={region.y * 100}
+            r="0.9"
+            fill="#ef4444"
+          />
+        </svg>
+      )}
     </div>
   );
 }
 
-// Product Card
+// ── Scalp Issues Section ───────────────────────────────────────────────────────
+/**
+ * Displayed inside AIResult.
+ * - Pill-style toggle buttons (matches reference screenshot — outlined + filled black variants).
+ * - Compact, square (1:1) image with refined damage highlight.
+ * - Fully mobile responsive.
+ * - Includes a friendly disclaimer so customers stay reassured if highlights are imprecise.
+ */
+function ScalpIssuesSection({
+  scanImages,
+  scalpIssues: preloadedIssues = [],
+}: {
+  scanImages: CapturedScanImage[];
+  scalpIssues?: ScalpIssue[];
+}) {
+  const [activeIdx, setActiveIdx] = useState<number | null>(
+    preloadedIssues.length > 0 ? 0 : null
+  );
+
+  // Build image lookup — filter to only valid base64 dataUrls, sorted best-frame first
+  const imagePayload = useMemo(() => {
+    const ANGLE_LABELS: Record<string, string> = {
+      scalp_top:   "Crown",
+      scalp_left:  "Left Side",
+      scalp_right: "Right Side",
+    };
+    const valid = scanImages.filter(
+      (img) => typeof img.dataUrl === "string" && img.dataUrl.startsWith("data:image/")
+    );
+    return [...valid]
+      .sort((a, b) => (a.isBestFrame ? -1 : 1) - (b.isBestFrame ? -1 : 1))
+      .map((img) => ({
+        dataUrl:     img.dataUrl,
+        label:       ANGLE_LABELS[img.instruction] ?? img.instruction,
+        instruction: img.instruction,
+      }));
+  }, [scanImages]);
+
+  const issues = preloadedIssues;
+
+  if (!scanImages.length && !preloadedIssues.length) return null;
+
+  const activeIssue = activeIdx !== null ? issues[activeIdx] : null;
+  const activeImage = activeIssue ? imagePayload[activeIssue.affectedImage] : null;
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
+      {/* Header */}
+      <div className="px-4 sm:px-5 py-4 border-b border-gray-100 flex items-center gap-3">
+        <div className="w-8 h-8 rounded-lg bg-red-50 flex items-center justify-center flex-shrink-0">
+          <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4">
+            <circle cx="11" cy="11" r="8" stroke="#ef4444" strokeWidth="2" />
+            <path d="M21 21l-4.35-4.35" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-bold text-gray-900">Scalp Analysis</p>
+          <p className="text-[11px] text-gray-500 truncate">AI-detected hair &amp; scalp conditions</p>
+        </div>
+        {scanImages.length > 0 && (
+          <span className="ml-auto text-[10px] font-semibold text-gray-400 bg-gray-100 px-2 py-1 rounded-full flex-shrink-0">
+            {scanImages.length} {scanImages.length === 1 ? "frame" : "frames"}
+          </span>
+        )}
+      </div>
+
+      <div className="p-4 sm:p-5">
+        {/* Issues */}
+        {issues.length > 0 && (
+          <div className="flex flex-col gap-4">
+            {/* Pill button toggles — matches reference screenshot style */}
+            <div className="flex flex-col gap-2.5">
+              <p className="text-[10px] font-bold tracking-[0.15em] uppercase text-gray-500">
+                Detected Conditions — tap to view
+              </p>
+              <div className="flex gap-2 flex-wrap">
+                {issues.map((issue, i) => {
+                  const isActive = activeIdx === i;
+                  return (
+                    <button
+                      key={i}
+                      onClick={() => setActiveIdx(isActive ? null : i)}
+                      className={`
+                        flex-shrink-0 inline-flex items-center gap-2
+                        px-4 sm:px-5 py-2.5 sm:py-3
+                        rounded-full
+                        text-[12px] sm:text-[13px] font-semibold
+                        transition-all duration-200 cursor-pointer
+                        ${isActive
+                          ? "bg-black text-white border-2 border-black shadow-md"
+                          : "bg-white text-gray-900 border-2 border-gray-300 hover:border-gray-900"
+                        }
+                      `}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full flex-shrink-0"
+                        style={{
+                          background: isActive
+                            ? "#fff"
+                            : issue.severity === "Severe"
+                              ? "#ef4444"
+                              : issue.severity === "Moderate"
+                                ? "#f59e0b"
+                                : "#22c55e",
+                        }}
+                      />
+                      <span className="whitespace-nowrap">{issue.problem}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Detail panel — shown when a pill is active */}
+            {activeIssue && activeImage && (
+              <div
+                className="rounded-2xl overflow-hidden bg-gray-50 border border-gray-200"
+                style={{ animation: "fadeUp 0.3s ease-out both" }}
+              >
+                {/* Compact square image */}
+                <div className="p-4 sm:p-5 flex justify-center bg-gradient-to-b from-gray-50 to-white">
+                  <ScalpImageWithCircle
+                    dataUrl={activeImage.dataUrl}
+                    region={activeIssue.highlightRegion}
+                    isActive={true}
+                  />
+                </div>
+
+                {/* Issue detail */}
+                <div className="px-4 sm:px-5 pb-5 space-y-3 bg-white">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-[15px] sm:text-[16px] font-bold text-gray-900">
+                      {activeIssue.problem}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <SeverityPill severity={activeIssue.severity} />
+                      <span className="text-[11px] text-gray-400 font-semibold tabular-nums">
+                        {activeIssue.confidence}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Confidence bar */}
+                  <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-700"
+                      style={{
+                        width: `${activeIssue.confidence}%`,
+                        background:
+                          activeIssue.severity === "Severe"   ? "#ef4444" :
+                          activeIssue.severity === "Moderate" ? "#f59e0b" :
+                                                                "#22c55e",
+                      }}
+                    />
+                  </div>
+
+                  <p className="text-[13px] text-gray-600 leading-relaxed">
+                    {activeIssue.explanation}
+                  </p>
+
+                  {activeIssue.recommendation && (
+                    <div className="flex gap-2.5 bg-[#f0f7f0] border border-[#c8dfc8] rounded-xl px-3 py-2.5">
+                      <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4 flex-shrink-0 mt-0.5">
+                        <path d="M9 12l2 2 4-4M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                          stroke="#2D6A2D" strokeWidth="2" strokeLinecap="round" />
+                      </svg>
+                      <p className="text-[12px] text-[#2D6A2D] leading-relaxed font-medium">
+                        {activeIssue.recommendation}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Friendly disclaimer — keeps customers reassured if highlight is imprecise */}
+                  <div className="flex gap-2 pt-1 border-t border-gray-100 mt-2">
+                    <svg viewBox="0 0 24 24" fill="none" className="w-3.5 h-3.5 flex-shrink-0 mt-[2px]">
+                      <circle cx="12" cy="12" r="10" stroke="#9ca3af" strokeWidth="1.5" />
+                      <path d="M12 8v4M12 16h.01" stroke="#9ca3af" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                    <p className="text-[10px] text-gray-400 leading-relaxed">
+                      Highlighted region is an approximate AI estimate. Final assessment is best
+                      confirmed by a hair specialist during consultation.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Mini summary when no pill is active */}
+            {activeIdx === null && (
+              <p className="text-[12px] text-gray-400 text-center py-3">
+                Tap a condition above to see its location in the scan
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* No issues detected */}
+        {issues.length === 0 && (
+          <div className="flex flex-col items-center gap-2 py-6 text-center">
+            <span className="text-2xl">✅</span>
+            <p className="text-[14px] font-semibold text-gray-700">No significant issues detected</p>
+            <p className="text-[12px] text-gray-400">Your scalp appears healthy across all scanned angles.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Product Card ──────────────────────────────────────────────────────────────
 function ProductCard({ product, priority, selectedPaymentMethod, selectedQuantity, onQuantityChange }: {
   product: ShopifyProduct;
   priority: string;
@@ -99,9 +415,9 @@ function ProductCard({ product, priority, selectedPaymentMethod, selectedQuantit
       .filter(v => v.option1?.toLowerCase().includes("piece"))
       .map(v => v.option1)
   )).sort((a, b) => parseInt(a) - parseInt(b)), [product.variants]);
-  
+
   const isShampoo = pieceOptions.length === 0;
-  
+
   const findVariant = useCallback((qty: string, payMethod: "COD" | "Prepaid"): ShopifyVariant | undefined => {
     if (isShampoo) {
       return product.variants.find(v => v.option2 === payMethod || v.option1 === payMethod);
@@ -116,11 +432,9 @@ function ProductCard({ product, priority, selectedPaymentMethod, selectedQuantit
 
   const handleQuantityClick = (qty: string) => {
     const variant = findVariant(qty, selectedPaymentMethod);
-    if (variant) {
-      onQuantityChange(qty, variant.id, variant.price);
-    }
+    if (variant) onQuantityChange(qty, variant.id, variant.price);
   };
-  
+
   return (
     <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
       <div className="flex gap-4 p-4 pb-3">
@@ -150,7 +464,7 @@ function ProductCard({ product, priority, selectedPaymentMethod, selectedQuantit
           )}
         </div>
       </div>
-      
+
       <div className="border-t border-gray-50 px-4 py-3 space-y-2 bg-gray-50/50">
         {pieceOptions.length > 1 && (
           <div className="flex gap-1.5 flex-wrap">
@@ -169,7 +483,7 @@ function ProductCard({ product, priority, selectedPaymentMethod, selectedQuantit
             ))}
           </div>
         )}
-        
+
         <div className="bg-[#E8F0E8] border border-[#c8dfc8] rounded-xl px-4 py-3">
           <div className="flex items-center justify-between">
             <div>
@@ -190,7 +504,7 @@ function ProductCard({ product, priority, selectedPaymentMethod, selectedQuantit
   );
 }
 
-// Order Summary
+// ── Order Summary ─────────────────────────────────────────────────────────────
 function OrderSummary({ items }: { items: CheckoutItem[] }) {
   const total = items.reduce((s, i) => s + Number(i.price), 0);
   return (
@@ -219,39 +533,37 @@ function OrderSummary({ items }: { items: CheckoutItem[] }) {
   );
 }
 
-export default function AIResult({ result, onRestart, email, answers, phone }: AIResultProps) {
-  // 1. Stabilize catalog processing
+// ── Main AIResult Component ───────────────────────────────────────────────────
+export default function AIResult({ result, onRestart, email, answers, phone, scanImages = [], scalpIssues = [] }: AIResultProps) {
   const catalog: ShopifyProduct[] = useMemo(() => {
     const rawProducts = (catalogData as any).products;
     return rawProducts.map((p: any) => ({
       ...p,
-      image: typeof p.image === 'string' ? p.image : p.image?.src || '',
+      image: typeof p.image === "string" ? p.image : p.image?.src || "",
     }));
   }, []);
-  
-  const [showConsultation, setShowConsultation] = useState(false);
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<"COD" | "Prepaid">("Prepaid");
-  const [paymentError, setPaymentError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [done, setDone] = useState(false);
-  const [selectedQuantities, setSelectedQuantities] = useState<Record<number, string>>({});
 
-  // 2. Memoize matched products to prevent infinite re-renders
+  const [showConsultation,      setShowConsultation]      = useState(false);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<"COD" | "Prepaid">("Prepaid");
+  const [paymentError,          setPaymentError]          = useState("");
+  const [loading,               setLoading]               = useState(false);
+  const [error,                 setError]                 = useState("");
+  const [done,                  setDone]                  = useState(false);
+  const [selectedQuantities,    setSelectedQuantities]    = useState<Record<number, string>>({});
+
   const matched = useMemo(() => {
     return result.recommendedProducts
       .map(p => ({ ai: p, shopify: findProduct(catalog, p.name) }))
       .filter(x => x.shopify !== undefined) as { ai: (typeof result.recommendedProducts)[number]; shopify: ShopifyProduct }[];
   }, [result.recommendedProducts, catalog]);
-  
+
   const getQuantityOptions = useCallback((product: ShopifyProduct): string[] => {
     const opts = Array.from(new Set(
       product.variants.filter(v => v.option1?.toLowerCase().includes("piece")).map(v => v.option1)
     ));
     return opts.length ? opts.sort((a, b) => parseInt(a) - parseInt(b)) : ["1 Piece"];
   }, []);
-  
-  // 3. Initialize quantities safely
+
   useEffect(() => {
     const initial: Record<number, string> = {};
     matched.forEach(({ shopify }) => {
@@ -260,25 +572,20 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
     });
     setSelectedQuantities(initial);
   }, [matched, getQuantityOptions]);
-  
+
   const variantMap = useMemo(() => {
     const map: Record<number, { variantId: number; price: string; payMethod: "COD" | "Prepaid" }> = {};
     for (const { shopify } of matched) {
       const qty = selectedQuantities[shopify.id] || getQuantityOptions(shopify)[0];
       const hasPieces = shopify.variants.some(v => v.option1?.toLowerCase().includes("piece"));
-
       let variant: ShopifyVariant | undefined;
       if (!hasPieces) {
         variant = shopify.variants.find(v => v.option2 === selectedPaymentMethod || v.option1 === selectedPaymentMethod);
       } else {
-        variant = shopify.variants.find(v =>
-          v.option1 === qty && v.option3 === selectedPaymentMethod
-        );
+        variant = shopify.variants.find(v => v.option1 === qty && v.option3 === selectedPaymentMethod);
       }
       if (!variant) variant = shopify.variants[0];
-      if (variant) {
-        map[shopify.id] = { variantId: variant.id, price: variant.price, payMethod: selectedPaymentMethod };
-      }
+      if (variant) map[shopify.id] = { variantId: variant.id, price: variant.price, payMethod: selectedPaymentMethod };
     }
     return map;
   }, [matched, selectedQuantities, selectedPaymentMethod, getQuantityOptions]);
@@ -286,20 +593,15 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
   const handleQuantityChange = (productId: number, qty: string) => {
     setSelectedQuantities(prev => ({ ...prev, [productId]: qty }));
   };
-  
+
   const checkoutItems: CheckoutItem[] = useMemo(() => matched
     .map(({ shopify }) => {
       const v = variantMap[shopify.id];
       if (!v) return null;
-      return {
-        variant_id: v.variantId,
-        price: v.price,
-        productTitle: shopify.title,
-        payMethod: v.payMethod
-      };
+      return { variant_id: v.variantId, price: v.price, productTitle: shopify.title, payMethod: v.payMethod };
     })
     .filter(Boolean) as CheckoutItem[], [matched, variantMap]);
-  
+
   const handleCheckout = async () => {
     if (loading || done) return;
     setLoading(true); setError("");
@@ -316,17 +618,17 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
       setLoading(false);
     }
   };
-  
+
   const stageData = NORWOOD_STAGES[result.hairStage];
-  
+
   return (
     <>
       {showConsultation && (
         <DoctorConsultation email={email || ""} patientName={result.patientName || "Patient"} onClose={() => setShowConsultation(false)} />
       )}
-      
+
       <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 pb-20 space-y-5" style={{ animation: "fadeUp .4s ease-out both" }}>
-        
+
         {/* Hero Card */}
         <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-white border border-gray-200 shadow-sm">
           <div className="p-5 sm:p-8">
@@ -343,7 +645,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
               </div>
               <ScoreRing score={result.hairScore} />
             </div>
-            
+
             {stageData && (
               <div className="mt-6 grid grid-cols-[80px,1fr] gap-4 sm:gap-5 bg-gray-50 rounded-2xl p-4 sm:p-5 border border-gray-200">
                 <div className="relative w-20 h-20 flex-shrink-0">
@@ -354,7 +656,12 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
             )}
           </div>
         </div>
-        
+
+        {/* ── Scalp Issues Panel (shown when scan images or issues are available) ── */}
+        {(scanImages.length > 0 || scalpIssues.length > 0) && (
+          <ScalpIssuesSection scanImages={scanImages} scalpIssues={scalpIssues} />
+        )}
+
         {/* Stats Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-6 shadow-sm">
@@ -372,7 +679,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
             <p className="text-[11px] text-white/50 mt-2">Based on assessment</p>
           </div>
         </div>
-        
+
         {/* Doctor Alert */}
         {result.doctorConsultation && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 sm:p-6 flex gap-4 sm:gap-5">
@@ -387,7 +694,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
             </div>
           </div>
         )}
-        
+
         {/* Safety & Risks */}
         {(result.safetyNotes.length > 0 || result.riskFactors.length > 0) && (
           <div className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-8 shadow-sm">
@@ -426,7 +733,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
             </div>
           </div>
         )}
-        
+
         {/* Clinical Note */}
         <div className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-8 shadow-sm">
           <div className="flex items-center gap-2 mb-4">
@@ -435,7 +742,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
           </div>
           <p className="text-[13px] sm:text-[14px] text-gray-700 leading-relaxed">{result.whyThisPlan}</p>
         </div>
-        
+
         {/* Usage Guide */}
         {result.usageInstructions.length > 0 && (
           <div className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-8 shadow-sm">
@@ -462,7 +769,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
             </div>
           </div>
         )}
-        
+
         {/* Payment Method Selector */}
         {matched.length > 0 && (
           <div className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-6 shadow-sm">
@@ -474,9 +781,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
               <button
                 onClick={() => { setSelectedPaymentMethod("Prepaid"); setPaymentError(""); }}
                 className={`flex-1 px-5 sm:px-6 py-4 rounded-xl border-2 transition-all cursor-pointer ${
-                  selectedPaymentMethod === "Prepaid"
-                    ? "border-[#2D6A2D] bg-[#E8F0E8]"
-                    : "border-gray-200 hover:border-gray-300"
+                  selectedPaymentMethod === "Prepaid" ? "border-[#2D6A2D] bg-[#E8F0E8]" : "border-gray-200 hover:border-gray-300"
                 }`}
               >
                 <div className="flex items-center justify-between">
@@ -484,9 +789,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
                     <p className="text-[14px] font-bold text-gray-900">Prepaid</p>
                     <p className="text-[11px] text-gray-600 mt-0.5">Pay now and save</p>
                   </div>
-                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                    selectedPaymentMethod === "Prepaid" ? "border-[#2D6A2D] bg-[#2D6A2D]" : "border-gray-400"
-                  }`}>
+                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${selectedPaymentMethod === "Prepaid" ? "border-[#2D6A2D] bg-[#2D6A2D]" : "border-gray-400"}`}>
                     {selectedPaymentMethod === "Prepaid" && <div className="w-2 h-2 rounded-full bg-white" />}
                   </div>
                 </div>
@@ -494,9 +797,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
               <button
                 onClick={() => { setSelectedPaymentMethod("COD"); setPaymentError(""); }}
                 className={`flex-1 px-5 sm:px-6 py-4 rounded-xl border-2 transition-all cursor-pointer ${
-                  selectedPaymentMethod === "COD"
-                    ? "border-[#2D6A2D] bg-[#E8F0E8]"
-                    : "border-gray-200 hover:border-gray-300"
+                  selectedPaymentMethod === "COD" ? "border-[#2D6A2D] bg-[#E8F0E8]" : "border-gray-200 hover:border-gray-300"
                 }`}
               >
                 <div className="flex items-center justify-between">
@@ -504,9 +805,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
                     <p className="text-[14px] font-bold text-gray-900">Cash on Delivery</p>
                     <p className="text-[11px] text-gray-600 mt-0.5">Pay when you receive</p>
                   </div>
-                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                    selectedPaymentMethod === "COD" ? "border-[#2D6A2D] bg-[#2D6A2D]" : "border-gray-400"
-                  }`}>
+                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${selectedPaymentMethod === "COD" ? "border-[#2D6A2D] bg-[#2D6A2D]" : "border-gray-400"}`}>
                     {selectedPaymentMethod === "COD" && <div className="w-2 h-2 rounded-full bg-white" />}
                   </div>
                 </div>
@@ -519,7 +818,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
             )}
           </div>
         )}
-        
+
         {/* Products */}
         {matched.length > 0 && (
           <div>
@@ -527,7 +826,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
               <div className="h-[2px] w-8 rounded bg-gray-900" />
               <p className="text-[11px] font-bold tracking-[0.2em] uppercase text-gray-700">Your Products</p>
             </div>
-            
+
             <div className="flex gap-3 overflow-x-auto pb-3 mb-4 no-scrollbar">
               {matched.map(({ ai }, i) => (
                 <div key={i} className="flex-shrink-0 bg-white border border-gray-200 rounded-xl px-4 py-3 min-w-[180px] shadow-sm">
@@ -543,7 +842,7 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
                 </div>
               ))}
             </div>
-            
+
             <div className="grid gap-4 sm:grid-cols-2">
               {matched.map(({ ai, shopify }) => (
                 <ProductCard
@@ -558,14 +857,14 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
             </div>
           </div>
         )}
-        
+
         {/* Order Summary */}
         {checkoutItems.length > 0 && <OrderSummary items={checkoutItems} />}
-        
+
         {/* CTA Block */}
         <div className="space-y-4 pt-2">
           {error && <p className="text-[13px] text-red-600 bg-red-50 border border-red-100 rounded-xl px-5 py-3">{error}</p>}
-          
+
           <button
             onClick={handleCheckout}
             disabled={loading || done || !checkoutItems.length}
@@ -588,9 +887,9 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
               </>
             )}
           </button>
-          
+
           <p className="text-[11px] text-gray-500 text-center">🔒 PDF emailed · Secure checkout via Shopify</p>
-          
+
           <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
             <div className="flex items-center gap-5 p-5 sm:p-6">
               <div className="w-12 h-12 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0">
@@ -612,18 +911,18 @@ export default function AIResult({ result, onRestart, email, answers, phone }: A
               </button>
             </div>
           </div>
-          
+
           <button onClick={onRestart} className="w-full text-gray-400 hover:text-gray-600 font-medium text-[14px] py-3 rounded-xl transition-colors cursor-pointer">
             ← Start Again
           </button>
         </div>
       </div>
-      
+
       <style>{`
         @keyframes fadeUp { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
         .no-scrollbar::-webkit-scrollbar { display:none; }
         .no-scrollbar { -ms-overflow-style:none; scrollbar-width:none; }
       `}</style>
-    </> 
+    </>
   );
 }

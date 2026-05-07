@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { QUIZ_STEPS, NORWOOD_STAGES } from "@/data/quizSteps";
 import type { Answers, SelectOption, AnalysisResult } from "@/types/quiz";
+import type { CapturedScanImage } from "@/lib";
 
 import ProgressBar  from "./ProgressBar";
 import QuizHeader   from "./QuizHeader";
@@ -28,10 +29,6 @@ const CONTACT_STEP = {
   keys:   ["email", "phone"],
 };
 
-/**
- * Scanner step — injected between contact and quiz questions.
- * type "scanner" is handled as a special render branch below.
- */
 const SCANNER_STEP = {
   id:    SCANNER_STEP_ID,
   title: "Scalp Analysis",
@@ -78,7 +75,6 @@ function isStepComplete(
       String(answers[(step as any).keys[1]]).trim()
     );
   }
-  // Scanner step is "complete" when the scan finishes — handled by onComplete callback
   if (step.type === "scanner") return true;
   if (step.type === "stages") return answers[(step as any).key!] !== undefined;
   if (step.type === "multi") {
@@ -311,6 +307,12 @@ export default function HairQuiz() {
   const [emailTouched, setEmailTouched] = useState(false);
   const [phoneTouched, setPhoneTouched] = useState(false);
 
+  // ── Scanner images — persisted across quiz steps ──────────────────────────
+  // Stored as a ref so mutations never cause re-renders during scanning,
+  // and also mirrored to state so submit() always reads the latest value.
+  const scanImagesRef = useRef<CapturedScanImage[]>([]);
+  const [scanImages, setScanImages] = useState<CapturedScanImage[]>([]);
+
   const step     = ALL_STEPS[current];
   const complete = isStepComplete(step, answers, contactInfo);
 
@@ -328,30 +330,156 @@ export default function HairQuiz() {
     if (current > 0) { animate(); setCurrent((c) => c - 1); }
   }, [current, animate]);
 
+  // ── Called by ScannerStep when scan finishes ──────────────────────────────
+  const handleScanComplete = useCallback(async (images: CapturedScanImage[]) => {
+    console.log(
+      `[HairQuiz] handleScanComplete called with ${images.length} images`,
+      images.map((img, i) => ({
+        index: i,
+        instruction: img.instruction,
+        label: img.label,
+        isBestFrame: img.isBestFrame,
+        hasDataUrl: typeof img.dataUrl === "string" && img.dataUrl.startsWith("data:image/"),
+        dataUrlLength: img.dataUrl?.length ?? 0,
+        dataUrlPrefix: img.dataUrl?.slice(0, 30) ?? "(empty)",
+        hasBlob: img.blob instanceof Blob,
+        blobSize: img.blob?.size ?? 0,
+      }))
+    );
+
+    // ── Ensure every image has a valid dataUrl ──────────────────────────────
+    // The scanner orchestrator sets dataUrl via canvas.toDataURL(), but in some
+    // cases (async timing, memory pressure) the string may be empty.
+    // Fall back to converting the blob if available.
+    const ensureDataUrl = (img: CapturedScanImage): Promise<CapturedScanImage> =>
+      new Promise((resolve) => {
+        const valid =
+          typeof img.dataUrl === "string" && img.dataUrl.startsWith("data:image/");
+        if (valid) { resolve(img); return; }
+
+        // Try reading from blob
+        if (img.blob instanceof Blob && img.blob.size > 0) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = reader.result as string;
+            console.log(`[HairQuiz] recovered dataUrl from blob for step ${img.instruction}, length=${result.length}`);
+            resolve({ ...img, dataUrl: result });
+          };
+          reader.onerror = () => {
+            console.warn(`[HairQuiz] FileReader failed for step ${img.instruction}`);
+            resolve(img);
+          };
+          reader.readAsDataURL(img.blob);
+        } else {
+          console.warn(`[HairQuiz] No blob or dataUrl for step ${img.instruction} — skipping`);
+          resolve(img);
+        }
+      });
+
+    const healed = await Promise.all(images.map(ensureDataUrl));
+    const valid  = healed.filter(
+      (img) => typeof img.dataUrl === "string" && img.dataUrl.startsWith("data:image/")
+    );
+
+    console.log(
+      `[HairQuiz] after healing: ${valid.length}/${images.length} images have valid dataUrl`
+    );
+
+    scanImagesRef.current = valid;
+    setScanImages(valid);
+
+    console.log(
+      `[HairQuiz] ✅ scanImagesRef.current set to ${valid.length} images — calling advance()`,
+      valid.map((img, i) => ({
+        i,
+        instruction: img.instruction,
+        dataUrlLen: img.dataUrl?.length ?? 0,
+        dataUrlPrefix: img.dataUrl?.slice(0, 50) ?? "(empty)",
+        isBestFrame: img.isBestFrame,
+      }))
+    );
+
+    // Use a tiny timeout so React flushes the setScanImages state update
+    // BEFORE we advance to the next step (which unmounts the scanner and
+    // mounts AIResult). Without this, scanImages state may still be []
+    // on the first render of AIResult.
+    setTimeout(() => {
+      console.log(
+        `[HairQuiz] advance() firing — scanImagesRef has ${scanImagesRef.current.length} images`
+      );
+      advance();
+    }, 50);
+  }, [advance]);
+
+  // ── Build image payload for Gemini ───────────────────────────────────────
+  /**
+   * Converts CapturedScanImage[] → the shape /api/analyze expects:
+   *   { dataUrl, label, instruction }[]
+   *
+   * The route.ts already filters by `data:image/` prefix, so we just need
+   * to pass the dataUrl strings through.  We pick the 6 best frames:
+   * primary (isBestFrame=true) first, then secondary shots.
+   */
+  function buildImagePayload(images: CapturedScanImage[]) {
+    const ANGLE_LABELS: Record<string, string> = {
+      scalp_top:   "Crown",
+      scalp_left:  "Left Side",
+      scalp_right: "Right Side",
+    };
+
+    // Sort: primary shots first, then secondary
+    const sorted = [...images].sort((a, b) => {
+      if (a.isBestFrame && !b.isBestFrame) return -1;
+      if (!a.isBestFrame && b.isBestFrame) return 1;
+      return 0;
+    });
+
+    return sorted.map((img) => ({
+      dataUrl:     img.dataUrl,
+      label:       ANGLE_LABELS[img.instruction] ?? img.label ?? img.instruction,
+      instruction: img.instruction,
+    }));
+  }
+
+  // ── Scalp issues returned from /api/analyze ──────────────────────────────
+  const [scalpIssues, setScalpIssues] = useState<any[]>([]);
+
+  // ── Submit — sends quiz answers + scan images to /api/analyze ────────────
   const submit = useCallback(
     async (finalAnswers: Answers) => {
       setAppState("loading");
       window.scrollTo({ top: 0, behavior: "smooth" });
+
+      const imgs = scanImagesRef.current;
+      console.log(
+        `[HairQuiz] submit() called. scanImagesRef has ${imgs.length} images,`,
+        `scanImages state has ${scanImages.length} images`
+      );
+
       try {
         const res  = await fetch("/api/analyze", {
           method:  "POST",
           headers: { "Content-Type": "application/json" },
           body:    JSON.stringify({
-            answers: finalAnswers,
-            email:   contactInfo.email,
-            phone:   `92${contactInfo.phone}`,
+            answers:  finalAnswers,
+            email:    contactInfo.email,
+            phone:    `92${contactInfo.phone}`,
+            // ✅ pass images so /api/analyze can run scalp analysis
+            images:   imgs.length > 0 ? buildImagePayload(imgs) : undefined,
           }),
         });
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.error || "Analysis failed.");
         setResult(data.result);
+        // ✅ store scalpIssues returned by the server
+        setScalpIssues(data.scalpIssues ?? []);
         setAppState("result");
       } catch (err: unknown) {
         setErrorMsg(err instanceof Error ? err.message : "Unknown error.");
         setAppState("error");
       }
     },
-    [contactInfo]
+    [contactInfo, scanImages.length]
   );
 
   const checkContactAndAdvance = useCallback(async () => {
@@ -370,7 +498,7 @@ export default function HairQuiz() {
         return;
       }
       setAppState("quiz");
-      advance(); // → moves to SCANNER_STEP
+      advance();
     } catch {
       setContactError("Could not verify your details. Please try again.");
       setAppState("quiz");
@@ -398,9 +526,9 @@ export default function HairQuiz() {
       return;
     }
 
-    // Scanner step advances via its own onComplete callback — goNext is not called for it
+    // Scanner step advances ONLY via its own onComplete callback — never via Next button
     if (step.id === SCANNER_STEP_ID) {
-      advance();
+      console.warn("[HairQuiz] goNext called on scanner step — ignoring, scanner controls its own advance");
       return;
     }
 
@@ -480,6 +608,9 @@ export default function HairQuiz() {
     setPhoneError("");
     setEmailTouched(false);
     setPhoneTouched(false);
+    scanImagesRef.current = [];
+    setScanImages([]);
+    setScalpIssues([]);
     setAppState("quiz");
     animate();
   };
@@ -500,7 +631,15 @@ export default function HairQuiz() {
             </div>
             <p className="text-xs font-semibold text-[#888880] tracking-widest uppercase">Your Plan</p>
           </div>
-          <AIResult result={result} onRestart={restart} email={contactInfo.email} answers={answers} phone={contactInfo.phone} />
+          <AIResult
+            result={result}
+            onRestart={restart}
+            email={contactInfo.email}
+            answers={answers}
+            phone={contactInfo.phone}
+            scanImages={scanImages}
+            scalpIssues={scalpIssues}
+          />
         </div>
       </FontWrapper>
     );
@@ -528,7 +667,7 @@ export default function HairQuiz() {
             {/* ── SCANNER STEP ─────────────────────────────────────────────── */}
             {step.type === "scanner" && (
               <ScannerStep
-                onComplete={advance}
+                onComplete={handleScanComplete}
                 onBack={goBack}
               />
             )}
