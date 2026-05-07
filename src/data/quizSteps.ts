@@ -1,5 +1,5 @@
 import type { QuizStep, StageOption } from "@/types/quiz";
-
+// d
 export const NORWOOD_STAGES: StageOption[] = [
   { n: 0, label: "Full Hair (No Loss)",         img: "https://testsad-sigma.vercel.app/norwood%20scale/norwood-scale-0.png" },
   { n: 1, label: "Slight Hairline Recession",   img: "https://testsad-sigma.vercel.app/norwood%20scale/norwood-scale-1.png" },
