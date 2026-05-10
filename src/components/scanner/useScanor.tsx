@@ -188,8 +188,10 @@ function reducer(state: ScanState, action: Action): ScanState {
 // ============================================================
 
 export function useScanOrchestrator(
-  analyzeFrame: (video: HTMLVideoElement) => Promise<FrameAnalysis | null>,
-  videoRef: React.RefObject<HTMLVideoElement | null>,
+analyzeFrame: (
+  video: HTMLVideoElement,
+  instruction?: ScanInstruction,
+) => Promise<FrameAnalysis | null>,  videoRef: React.RefObject<HTMLVideoElement | null>,
   captureFrame: (video: HTMLVideoElement, analysis: FrameAnalysis, stepIndex: number) => void
 ): UseScanOrchestratorReturn {
   const [scanState, dispatch] = useReducer(reducer, buildInitialState());
@@ -266,8 +268,7 @@ export function useScanOrchestrator(
     const stepIdx     = state.currentStepIndex;
 
     void (async () => {
-      const analysis = await analyzeFrame(video);
-      if (!analysis || !mountedRef.current) return;
+const analysis = await analyzeFrame(video, instruction);      if (!analysis || !mountedRef.current) return;
       if (scanStateRef.current.phase !== "scanning") return;
 
       // Background server-side upload — only when frame is fully valid
@@ -302,7 +303,7 @@ export function useScanOrchestrator(
         liveConfidence: liveConfidencePct,
       });
 
-      if (passes && analysis.valid) {
+      if (passes) {
         stepValidTimeRef.current += FRAME_SAMPLE_THROTTLE_MS;
         initStepSlots(stepIdx);
 
@@ -340,21 +341,20 @@ export function useScanOrchestrator(
             slots.add(slot);
             const du = captureFrameDataUrl(video, 0.88);
             const bl = await captureFrameBlob(video, 0.88);
-            if (du && bl && mountedRef.current) {
-              bgImagesRef.current[stepIdx]!.push({
-                instruction,
-                label: currentStep.label,
-                dataUrl: du,
-                blob: bl,
-                timestamp: Date.now(),
-                frameAnalysis: analysis,
-                isBestFrame: false,
-              });
-              console.log(
-                `[useScanOrchestrator] ✓ bg slot ${slot} captured for step ${stepIdx} ` +
-                `(total bg: ${bgImagesRef.current[stepIdx]!.length})`
-              );
-            }
+           if (du && bl && mountedRef.current) {
+  if (!bgImagesRef.current[stepIdx]) {
+    bgImagesRef.current[stepIdx] = [];
+  }
+  bgImagesRef.current[stepIdx]!.push({
+    instruction,
+    label: currentStep.label,
+    dataUrl: du,
+    blob: bl,
+    timestamp: Date.now(),
+    frameAnalysis: analysis,
+    isBestFrame: false,
+  });
+}
           }
         }
 

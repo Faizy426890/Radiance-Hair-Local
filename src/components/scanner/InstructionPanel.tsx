@@ -12,6 +12,7 @@ const BRAND = "#65834d";
 
 const STEP_ICONS: Record<string, string> = {
   scalp_top:   "⬆",
+  scalp_front: "◐",   // <-- ADD THIS LINE (hairline)
   scalp_left:  "←",
   scalp_right: "→",
 };
