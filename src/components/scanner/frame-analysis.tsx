@@ -439,75 +439,27 @@ export async function analyzeFrame(
 
   const heuristics = computeScalpHeuristics(imageData.data, w, h);
 
-  // ── Per-instruction face rejection ───────────────────────────────────
-  // Crown:    any meaningful face = wrong angle, reject hard.
-  // Hairline: face IS the reference, never reject on face presence.
-  // Sides:    partial face features may legitimately appear — don't reject.
-  const isFullFrontalFace =
-    instruction === "scalp_top" &&
-    face.faceConfidence > FACE_REJECTION_THRESHOLD;
+  // For scalp_top: reject even partial faces — user must show ONLY the top of head
+  const isFullFrontalFace = face.faceConfidence > FACE_REJECTION_THRESHOLD;
 
   const scalp = buildScalpResult(heuristics, isFullFrontalFace);
   const focus = analyzeFocus(imageData.data, w, h);
   const brightness = analyzeBrightness(video);
   const motion = analyzeMotion(video);
 
-  // ── Per-instruction validity rules ───────────────────────────────────
-  // valid===true is what advances the countdown. These rules MUST agree
-  // with direction.ts so the green status badge and the timer never
-  // disagree (the bug shown in the screenshot).
   const failures: FrameValidationFailure[] = [];
 
-  switch (instruction) {
-    case "scalp_top":
-      // Crown — strict: no face, scalp detected, well-positioned
-      if (isFullFrontalFace)                                          failures.push("face_visible");
-      if (!scalp.detected)                                            failures.push("no_scalp_detected");
-      if (scalp.detected && !scalp.centered)                          failures.push("scalp_off_center");
-      if (scalp.detected && scalp.areaRatio < SCALP_AREA_MIN_RATIO)   failures.push("scalp_too_far");
-      if (scalp.detected && scalp.areaRatio > SCALP_AREA_MAX_RATIO)   failures.push("scalp_too_close");
-      break;
+  if (isFullFrontalFace)                                         failures.push("face_visible");
+  if (!scalp.detected)                                           failures.push("no_scalp_detected");
+  if (scalp.detected && !scalp.centered)                        failures.push("scalp_off_center");
+  if (scalp.detected && scalp.areaRatio < SCALP_AREA_MIN_RATIO) failures.push("scalp_too_far");
+  if (scalp.detected && scalp.areaRatio > SCALP_AREA_MAX_RATIO) failures.push("scalp_too_close");
+  if (brightness.state === "too_dark")                           failures.push("lighting_dark");
+  if (brightness.state === "overexposed")                        failures.push("lighting_bright");
+  if (!motion.stable)                                            failures.push("unstable");
+  if (!focus.inFocus)                                            failures.push("out_of_focus");
 
-    case "scalp_front":
-      // Hairline — face MUST be visible (that's the hairline reference;
-      // without it, this is just a crown shot). Hair coverage secondary.
-      if (!face.faceVisible && !face.partialFace && face.faceConfidence < 0.25) {
-        failures.push("no_scalp_detected");
-      }
-      if (scalp.coverageRatio < 0.15) {
-        failures.push("no_scalp_detected");
-      }
-      break;
-
-    case "scalp_left":
-    case "scalp_right":
-      // Sides — off-centre hair scores low in the confidence smoothing,
-      // so we use raw coverage as the truth instead of scalp.detected.
-      if (scalp.coverageRatio < 0.12 && scalp.confidence < 0.30) {
-        failures.push("no_scalp_detected");
-      }
-      break;
-  }
-
-  // Universal lighting check
-  if (brightness.state === "too_dark")    failures.push("lighting_dark");
-  if (brightness.state === "overexposed") failures.push("lighting_bright");
-
-  // Motion / focus are intentionally NOT validity gates. They would
-  // stall the countdown on every micro-movement or focus jitter — the
-  // exact UX problem the user is hitting. Capture quality is selected
-  // from the best frame post-scan instead.
-
-  return {
-    timestamp,
-    scalp,
-    face,
-    brightness,
-    motion,
-    focus,
-    valid: failures.length === 0,
-    failures,
-  };
+  return { timestamp, scalp, face, brightness, motion, focus, valid: failures.length === 0, failures };
 }
 
 export function isMediaPipeReady(): boolean { return initialized; }

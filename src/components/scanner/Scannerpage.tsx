@@ -1,22 +1,16 @@
 "use client";
 
 /**
- * ScannerStep.tsx
+ * ScannerStep.tsx  — FIXED
  *
- * Drives the 4-angle scalp scan (Crown → Hairline → Left → Right).
- *
- * Bug fixes vs original:
- *  1. MIN_IMAGES is now derived from scanState.steps.length instead of
- *     a hardcoded 2. With 4 angles, we expect ≥4 valid primary images.
- *  2. Original `onComplete(allImages >= MIN ? allImages : allImages)` was
- *     a no-op (both branches identical). Now properly polls/retries until
- *     the deadline before falling through.
- *  3. Skip button used to call onComplete([]) even mid-scan, silently
- *     discarding captures. Skip is now only available before scan starts.
- *  4. CapturedScanImage.dataUrl is healed from blob via FileReader before
- *     onComplete fires — handles orchestrators that store blob but not
- *     dataUrl due to async race conditions.
- *  5. Console logs at every key stage for DevTools tracing.
+ * Bugs fixed:
+ *  1. Ternary `onComplete(allImages >= MIN ? allImages : allImages)` was a no-op
+ *     (both branches identical). Now properly waits/retries for MIN_IMAGES.
+ *  2. Skip button called `onComplete([])` even mid-scan. Now only shown in idle
+ *     state so a completed scan is never silently discarded.
+ *  3. CapturedScanImage.dataUrl is healed from blob via FileReader before
+ *     onComplete fires — handles orchestrators that store blob but not dataUrl.
+ *  4. Added console.log at every key stage for DevTools tracing.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -31,6 +25,7 @@ import { PermissionScreen }    from "@/components/scanner/PermissionScreen";
 import type { FrameAnalysis, CapturedScanImage } from "@/lib";
 
 const BRAND         = "#3a6b2c";
+const MIN_IMAGES    = 2;    // minimum valid images needed (scanner may only do 1 angle)
 const ADVANCE_DELAY = 1800; // ms — let user see the success state
 const MAX_WAIT_MS   = 5000; // max extra time to wait for dataUrls to populate
 
@@ -105,7 +100,7 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
     []
   );
 
-  const { scanState, start, stop } = useScanOrchestrator(
+  const { scanState, start, stop, reset } = useScanOrchestrator(
     analyzeFrame,
     videoRef,
     stableCapture
@@ -126,16 +121,18 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
   useEffect(() => {
     if (scanState.phase !== "complete" || completedRef.current) return;
 
-    // Minimum is one valid primary per step (4 with the new config).
-    // Falls back to 1 if for some reason there are no steps.
-    const MIN_IMAGES = Math.max(1, scanState.steps.length);
-
     // Build the full image set: all primaries + ALL background frames
     const buildImageSet = (): CapturedScanImage[] => {
       const all: CapturedScanImage[] = [];
-      scanState.capturedImages.forEach((primary) => all.push(primary));
+      // Add all primary captures first
+      scanState.capturedImages.forEach((primary) => {
+        all.push(primary);
+      });
+      // Add ALL background images (scanner stores them all in one flat array)
       if (scanState.backgroundImages) {
-        scanState.backgroundImages.forEach((bg) => all.push(bg));
+        scanState.backgroundImages.forEach((bg) => {
+          all.push(bg);
+        });
       }
       return all;
     };
@@ -147,7 +144,7 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
 
       // ── Diagnostic log — visible in browser DevTools ──────────────────────
       console.log(
-        `[ScannerStep] phase=complete | ${raw.length} raw images (need ≥${MIN_IMAGES})`,
+        `[ScannerStep] phase=complete | ${raw.length} raw images`,
         raw.map((img, i) => ({
           i,
           instruction: img.instruction,
@@ -159,14 +156,16 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
         }))
       );
 
-      // ── Heal missing dataUrls from blobs ──────────────────────────────────
+      // ── FIX 3: heal missing dataUrls from blobs ────────────────────────────
       let healed = await healDataUrls(raw);
       let valid  = healed.filter(
         (img) => typeof img.dataUrl === "string" && img.dataUrl.startsWith("data:image/")
       );
       console.log(`[ScannerStep] after heal: ${valid.length}/${raw.length} valid`);
 
-      // ── If still below minimum, poll until deadline ───────────────────────
+      // ── FIX 1: if still below minimum, poll until deadline ────────────────
+      // Original code: `onComplete(allImages.length >= MIN_IMAGES ? allImages : allImages)`
+      // — both branches were identical, guard did nothing.
       if (valid.length < MIN_IMAGES) {
         console.warn(
           `[ScannerStep] only ${valid.length} valid images, need ${MIN_IMAGES}. ` +
@@ -175,9 +174,9 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
         const deadline = Date.now() + MAX_WAIT_MS;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 400));
-          const retry       = buildImageSet();
-          const retryHealed = await healDataUrls(retry);
-          const retryValid  = retryHealed.filter(
+          const retry        = buildImageSet();
+          const retryHealed  = await healDataUrls(retry);
+          const retryValid   = retryHealed.filter(
             (img) => typeof img.dataUrl === "string" && img.dataUrl.startsWith("data:image/")
           );
           console.log(`[ScannerStep] poll: ${retryValid.length} valid`);
@@ -195,13 +194,7 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
 
     const timer = setTimeout(() => void advance(), ADVANCE_DELAY);
     return () => clearTimeout(timer);
-  }, [
-    scanState.phase,
-    scanState.capturedImages,
-    scanState.backgroundImages,
-    scanState.steps.length,
-    onComplete,
-  ]);
+  }, [scanState.phase, scanState.capturedImages, scanState.backgroundImages, onComplete]);
 
   // Pause when tab is hidden
   useEffect(() => {
@@ -234,9 +227,9 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
     scanState.capturedImages.length +
     (scanState.backgroundImages?.length ?? 0);
 
-  // ── Skip only available before scan starts ────────────────────────────────
-  // Original behaviour silently discarded captured images if user clicked
-  // skip after scanning began.
+  // ── FIX 2: Skip only available before scan starts ─────────────────────────
+  // Original: skip was shown after scan too, passing onComplete([]) and
+  // silently discarding all captured images.
   const canSkip = scanState.phase === "idle";
   const handleSkip = useCallback(() => {
     console.log("[ScannerStep] user skipped scan — onComplete([])");
@@ -387,7 +380,7 @@ export default function ScannerStep({ onComplete, onBack }: ScannerStepProps) {
           </svg>
         </button>
 
-        {/* Skip is only shown before scan starts — never after */}
+        {/* FIX 2: only show Skip before scan starts — never after */}
         {canSkip && (
           <button
             onClick={handleSkip}
