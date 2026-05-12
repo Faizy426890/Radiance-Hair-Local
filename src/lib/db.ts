@@ -4,7 +4,7 @@ type Meeting = {
   start_url: string
   started: boolean
 }
-// d
+
 const meetings: Meeting[] = []
 
 export function saveMeeting(meeting: Meeting) {
